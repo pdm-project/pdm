@@ -156,6 +156,17 @@ def test_use_auto_install_pick_latest(project, pdm, mock_install, mocker):
     assert len(list(root.iterdir())) == 1
 
 
+def test_use_auto_install_disabled_by_config(project, pdm, mock_install, mocker):
+    project.project_config["python.auto_install"] = False
+    mocker.patch("pdm.project.Project.find_interpreters", return_value=[])
+    mock_best_match = mocker.patch("pdm.project.core.Project.get_best_matching_cpython_version")
+
+    result = pdm(["use", "3.10.8"], obj=project)
+    assert result.exit_code != 0
+    mock_install.assert_not_called()
+    mock_best_match.assert_not_called()
+
+
 def test_use_no_auto_install(project, pdm, mocker):
     installer = mocker.patch("pbs_installer.install_file")
     mock_best_match = mocker.patch("pdm.project.core.Project.get_best_matching_cpython_version")

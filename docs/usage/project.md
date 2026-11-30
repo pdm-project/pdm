@@ -49,6 +49,15 @@ You can view all available Python versions with `pdm python install --list`.
 
 This will install the Python interpreter into the location specified by `python.install_root` configuration.
 
+When no interpreter matching the project's `requires-python` can be found, PDM will also install one automatically.
+To disable this behavior and fail instead, run:
+
+```bash
+pdm config python.auto_install false
+```
+
+Or set the environment variable `PDM_PYTHON_AUTO_INSTALL=0`.
+
 List the currently installed Python interpreters:
 
 ```bash

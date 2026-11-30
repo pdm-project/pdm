@@ -965,7 +965,7 @@ class Project:
         respect_version_file: bool = True,
     ) -> Iterable[PythonInfo]:
         """Iterate over all interpreters that matches the given specifier.
-        And optionally install the interpreter if not found.
+        And optionally install the interpreter if not found and `python.auto_install` is enabled.
         """
         from packaging.version import InvalidVersion
 
@@ -989,7 +989,7 @@ class Project:
             if filter_func is None or filter_func(interpreter):
                 found = True
                 yield interpreter
-        if found or self.is_global:
+        if found or self.is_global or not self.config["python.auto_install"]:
             return
 
         if not python_spec:  # handle both empty string and None
