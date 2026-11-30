@@ -142,7 +142,8 @@ function Get-DownloadUrl {
     }
 
     # Find the asset matching our platform
-    $pattern = "pdm-.*-$Platform\.tar\.gz"
+    # Windows binaries are shipped as .zip (older releases used .tar.gz)
+    $pattern = "^pdm-.*-$Platform\.(zip|tar\.gz)$"
     $asset = $releaseInfo.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
 
     if (-not $asset) {
@@ -210,14 +211,23 @@ function Test-Checksum {
     }
 }
 
-# Extract tar.gz archive
-function Expand-TarGz {
+# Extract the downloaded archive (.zip or .tar.gz)
+function Expand-PDMArchive {
     param(
         [string]$ArchivePath,
         [string]$DestinationPath
     )
 
     Write-PDMLog "Extracting to $DestinationPath"
+
+    if ($ArchivePath.EndsWith(".zip")) {
+        try {
+            Expand-Archive -Path $ArchivePath -DestinationPath $DestinationPath -Force
+            return
+        } catch {
+            Write-PDMError "Failed to extract archive: $_"
+        }
+    }
 
     # Check if tar is available (Git for Windows, WSL, etc.)
     $tar = Get-Command tar -ErrorAction SilentlyContinue
@@ -331,8 +341,9 @@ function Install-Pdm {
 
     try {
         # Download files
-        $archivePath = Join-Path $tempDir "pdm.tar.gz"
-        $checksumPath = Join-Path $tempDir "pdm.tar.gz.sha256"
+        $archiveName = if ($downloadUrl.EndsWith(".zip")) { "pdm.zip" } else { "pdm.tar.gz" }
+        $archivePath = Join-Path $tempDir $archiveName
+        $checksumPath = Join-Path $tempDir "$archiveName.sha256"
 
         # Download checksum first (optional)
         if (-not $SkipChecksum) {
@@ -355,7 +366,7 @@ function Install-Pdm {
         }
 
         # Extract archive
-        Expand-TarGz -ArchivePath $archivePath -DestinationPath $tempDir
+        Expand-PDMArchive -ArchivePath $archivePath -DestinationPath $tempDir
 
         # Find and copy binary
         $binary = Get-ChildItem -Path $tempDir -Filter "pdm.exe" -Recurse | Select-Object -First 1

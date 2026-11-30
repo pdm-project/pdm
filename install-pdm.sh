@@ -117,10 +117,11 @@ get_download_url() {
     fi
 
     # Extract download URL for the platform
-    # PDM binaries are named like: pdm-2.26.1-x86_64-unknown-linux-gnu.tar.gz
-    local pattern="pdm-[^-]*-${platform}\\.tar\\.gz"
+    # PDM binaries are named like: pdm-2.26.1-x86_64-unknown-linux-gnu.tar.gz,
+    # Windows binaries are shipped as .zip (older releases used .tar.gz)
+    local pattern="pdm-[^-]*-${platform}\\.(tar\\.gz|zip)"
     local url
-    url=$(echo "$json" | grep -o "https://github.com[^\"]*${pattern}" | head -1)
+    url=$(echo "$json" | grep -oE "https://github.com[^\"]*${pattern}" | head -1)
 
     if [ -z "$url" ]; then
         error "No binary found for platform ${platform}"
@@ -143,11 +144,16 @@ determine_install_dir() {
 download_and_install() {
     local url="$1"
     local install_dir="$2"
-    local temp_dir temp_file checksum_file
+    local temp_dir temp_file checksum_file ext
+
+    case "$url" in
+        *.zip) ext="zip" ;;
+        *) ext="tar.gz" ;;
+    esac
 
     temp_dir=$(mktemp -d)
-    temp_file="${temp_dir}/pdm.tar.gz"
-    checksum_file="${temp_dir}/pdm.tar.gz.sha256"
+    temp_file="${temp_dir}/pdm.${ext}"
+    checksum_file="${temp_dir}/pdm.${ext}.sha256"
 
     log "Downloading PDM from $url"
 
@@ -188,8 +194,16 @@ download_and_install() {
     # Create install directory
     mkdir -p "$install_dir"
 
-    # Extract tar.gz file
-    if command -v tar >/dev/null 2>&1; then
+    # Extract the archive
+    if [ "$ext" = "zip" ]; then
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -oq "$temp_file" -d "$temp_dir"
+        elif command -v tar >/dev/null 2>&1 && tar -xf "$temp_file" -C "$temp_dir" 2>/dev/null; then
+            : # bsdtar (e.g. Windows' built-in tar) can extract zip files
+        else
+            error "unzip not found. Please install unzip to extract the archive."
+        fi
+    elif command -v tar >/dev/null 2>&1; then
         tar -xzf "$temp_file" -C "$temp_dir"
     else
         error "tar not found. Please install tar to extract the archive."
