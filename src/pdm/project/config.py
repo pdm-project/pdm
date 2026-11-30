@@ -212,6 +212,12 @@ class Config(MutableMapping[str, str]):
             env_var="PDM_USE_PYTHON_VERSION",
             coerce=ensure_boolean,
         ),
+        "python.auto_install": ConfigItem(
+            "Automatically install a matching Python interpreter when none is found",
+            True,
+            env_var="PDM_PYTHON_AUTO_INSTALL",
+            coerce=ensure_boolean,
+        ),
         "python.install_root": ConfigItem(
             "The root directory to install python interpreters",
             global_only=True,
