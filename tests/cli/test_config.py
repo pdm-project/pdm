@@ -90,6 +90,15 @@ def test_config_project_global_precedence(project, pdm):
     assert result.output.strip() == "False"
 
 
+def test_project_config_ignores_global_only_items(project):
+    project.root.joinpath("pdm.toml").write_text('[venv]\nlocation = "/project/venvs"\nbackend = "venv"\n')
+    project.project_config.reload()
+
+    assert "venv.location" not in project.project_config.self_data
+    assert project.config["venv.location"] == project.global_config["venv.location"]
+    assert project.config["venv.backend"] == "venv"
+
+
 def test_specify_config_file(tmp_path, pdm, monkeypatch):
     tmp_path.joinpath("global_config.toml").write_text("strategy.resolve_max_rounds = 1000\n")
     with cd(tmp_path):
@@ -301,3 +310,12 @@ def test_global_config_writes_through_symlink(tmp_path):
     assert link.is_symlink()
     assert config["python.use_pyenv"] is False
     assert "use_pyenv = false" in target.read_text()
+
+
+def test_site_config_keeps_global_only_items(tmp_path):
+    site_config = tmp_path / "config.toml"
+    site_config.write_text('[venv]\nlocation = "/site/venvs"\n')
+
+    config = Config(site_config, allow_global_only=True)
+
+    assert config.self_data["venv.location"] == "/site/venvs"

@@ -294,7 +294,7 @@ class Config(MutableMapping[str, str]):
     def get_defaults(cls) -> dict[str, Any]:
         defaults = {k: v.default for k, v in cls._config_map.items() if v.should_show()}
         if cls.site is None:
-            cls.site = Config(platformdirs.site_config_path("pdm") / "config.toml")
+            cls.site = Config(platformdirs.site_config_path("pdm") / "config.toml", allow_global_only=True)
         defaults.update(cls.site.self_data)
         return defaults
 
@@ -307,22 +307,42 @@ class Config(MutableMapping[str, str]):
         """Add or modify a config item"""
         cls._config_map[name] = item
 
-    def __init__(self, config_file: Path, is_global: bool = False):
+    def __init__(self, config_file: Path, is_global: bool = False, *, allow_global_only: bool = False):
         self.is_global = is_global
+        # Whether global-only items in the file take effect, always true for the global config
+        self.allow_global_only = is_global or allow_global_only
         # Keep the path as given (only made absolute) instead of resolving symlinks,
         # so a symlinked destination can still be detected and refused on write.
         self.config_file = config_file.absolute()
         self.deprecated = {v.replace: k for k, v in self._config_map.items() if v.replace}
-        self._file_data = load_config(self.config_file)
+        self._file_data = self._load_file_data()
         self._data = collections.ChainMap(
             cast(MutableMapping[str, Any], self.env_map) if not is_global else {},
             self._file_data,
             self.get_defaults() if is_global else {},
         )
 
+    def _load_file_data(self) -> dict[str, Any]:
+        data = load_config(self.config_file)
+        if self.allow_global_only:
+            return data
+        # Global-only items must not take effect from a project config file.
+        ignored = [
+            key
+            for key in data
+            if (item := self._config_map.get(self.deprecated.get(key, key))) is not None and item.global_only
+        ]
+        for key in ignored:
+            del data[key]
+        if ignored:
+            ui.warn(
+                f"Config item(s) {', '.join(ignored)} can only be set in global config, ignored in {self.config_file}"
+            )
+        return data
+
     def reload(self) -> None:
         """Reload the config from file"""
-        new_data = load_config(self.config_file)
+        new_data = self._load_file_data()
         self._file_data.clear()
         self._file_data.update(new_data)
 
@@ -419,7 +439,7 @@ class Config(MutableMapping[str, str]):
             raise NoConfigError(key)
         config_key = self.deprecated.get(key, key)
         config = self._config_map[config_key]
-        if not self.is_global and config.global_only:
+        if not self.allow_global_only and config.global_only:
             raise ValueError(f"Config item '{key}' is not allowed to set in project config.")
 
         config.coerce(value)
