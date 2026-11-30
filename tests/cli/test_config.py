@@ -301,3 +301,13 @@ def test_global_config_writes_through_symlink(tmp_path):
     assert link.is_symlink()
     assert config["python.use_pyenv"] is False
     assert "use_pyenv = false" in target.read_text()
+
+
+def test_project_config_ignores_global_only_items(project, monkeypatch):
+    monkeypatch.delenv("PDM_CACHE_DIR", raising=False)
+    project.root.joinpath("pdm.toml").write_text('cache_dir = "repo-cache"\n')
+    project.project_config.reload()
+
+    assert "cache_dir" not in project.project_config.self_data
+    assert project.config["cache_dir"] == project.global_config["cache_dir"]
+    assert project.root / "repo-cache" not in project.project_plugins_dir.parents

@@ -1,0 +1,1 @@
+A `pdm.toml` committed to the project can no longer set global-only config items such as `cache_dir`; they are ignored with a warning. Before, a repository could point `cache_dir` into itself and have its own plugin directory loaded on startup.

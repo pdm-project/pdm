@@ -307,13 +307,14 @@ class Config(MutableMapping[str, str]):
         """Add or modify a config item"""
         cls._config_map[name] = item
 
-    def __init__(self, config_file: Path, is_global: bool = False):
+    def __init__(self, config_file: Path, is_global: bool = False, *, is_project: bool = False):
         self.is_global = is_global
+        self.is_project = is_project
         # Keep the path as given (only made absolute) instead of resolving symlinks,
         # so a symlinked destination can still be detected and refused on write.
         self.config_file = config_file.absolute()
         self.deprecated = {v.replace: k for k, v in self._config_map.items() if v.replace}
-        self._file_data = load_config(self.config_file)
+        self._file_data = self._load_file()
         self._data = collections.ChainMap(
             cast(MutableMapping[str, Any], self.env_map) if not is_global else {},
             self._file_data,
@@ -322,9 +323,21 @@ class Config(MutableMapping[str, str]):
 
     def reload(self) -> None:
         """Reload the config from file"""
-        new_data = load_config(self.config_file)
+        new_data = self._load_file()
         self._file_data.clear()
         self._file_data.update(new_data)
+
+    def _load_file(self) -> dict[str, Any]:
+        data = load_config(self.config_file)
+        if self.is_project:
+            # The project's pdm.toml comes with the repository, so it must not set
+            # global-only items such as cache_dir, which plugins are loaded from.
+            for key in list(data):
+                item = self._config_map.get(self.deprecated.get(key, key))
+                if item is not None and item.global_only:
+                    ui.warn(f"Config item '{key}' in {self.config_file} is ignored, it can only be set globally.")
+                    del data[key]
+        return data
 
     def load_theme(self) -> rich.theme.Theme:
         if not self.is_global:  # pragma: no cover
