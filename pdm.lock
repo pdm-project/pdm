@@ -5,7 +5,7 @@
 groups = ["default", "all", "doc", "keyring", "pytest", "test", "tox", "workflow"]
 strategy = ["inherit_metadata"]
 lock_version = "4.5.1"
-content_hash = "sha256:a0d75e6c8cedc1c8265b45b69001d92b3899ad883c2b232d71607df6103c76c7"
+content_hash = "sha256:f8a7737a165f3e9183532b842b0727596b0e72e720a709266bbca2458727db6a"
 
 [[metadata.targets]]
 requires_python = ">=3.10"
@@ -510,7 +510,6 @@ version = "2.0"
 requires_python = ">=3.8"
 summary = "A toolset for deeply merging Python dictionaries."
 groups = ["doc"]
-marker = "python_version >= \"3.10\""
 dependencies = [
     "typing-extensions; python_version <= \"3.9\"",
 ]
@@ -600,6 +599,7 @@ name = "ghp-import"
 version = "2.1.0"
 summary = "Copy your docs directly to the gh-pages branch."
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 dependencies = [
     "python-dateutil>=2.8.1",
 ]
@@ -614,6 +614,7 @@ version = "2.0.2"
 requires_python = ">=3.10"
 summary = "Signatures for entire Python programs. Extract the structure, the frame, the skeleton of your project, to generate API documentation or find breaking changes in your API."
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 files = [
     {file = "griffelib-2.0.2-py3-none-any.whl", hash = "sha256:925c857658fb1ba40c0772c37acbc2ab650bd794d9c1b9726922e36ea4117ea1"},
     {file = "griffelib-2.0.2.tar.gz", hash = "sha256:3cf20b3bc470e83763ffbf236e0076b1211bac1bc67de13daf494640f2de707e"},
@@ -1009,6 +1010,7 @@ version = "1.3.4"
 requires_python = ">=3.6"
 summary = "A deep merge function for 🐍."
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 files = [
     {file = "mergedeep-1.3.4-py3-none-any.whl", hash = "sha256:70775750742b25c0d8f36c55aed03d24c3384d17c951b3175d898bd778ef0307"},
     {file = "mergedeep-1.3.4.tar.gz", hash = "sha256:0096d52e9dad9939c3d975a774666af186eda617e6ca84df4c94dec30004f2a8"},
@@ -1020,6 +1022,7 @@ version = "1.6.1"
 requires_python = ">=3.8"
 summary = "Project documentation with Markdown."
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 dependencies = [
     "click>=7.0",
     "colorama>=0.4; platform_system == \"Windows\"",
@@ -1047,6 +1050,7 @@ version = "1.4.4"
 requires_python = ">=3.9"
 summary = "Automatically link across pages in MkDocs."
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 dependencies = [
     "Markdown>=3.3",
     "markupsafe>=2.0.1",
@@ -1063,6 +1067,7 @@ version = "0.2.2"
 requires_python = ">=3.9"
 summary = "An extra command for MkDocs that infers required PyPI packages from `plugins` in mkdocs.yml"
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 dependencies = [
     "importlib-metadata>=4.3; python_version < \"3.10\"",
     "mergedeep>=1.3.4",
@@ -1076,10 +1081,11 @@ files = [
 
 [[package]]
 name = "mkdocstrings"
-version = "1.0.6"
-requires_python = ">=3.10"
+version = "1.0.8"
+requires_python = ">=3.11"
 summary = "Automatic documentation from sources, for MkDocs."
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 dependencies = [
     "Jinja2>=3.1",
     "Markdown>=3.6",
@@ -1089,8 +1095,8 @@ dependencies = [
     "pymdown-extensions>=6.3",
 ]
 files = [
-    {file = "mkdocstrings-1.0.6-py3-none-any.whl", hash = "sha256:2703708697487d1b6d6d7b412e176fa436edf120c1bf81dc9e126b12d00893c7"},
-    {file = "mkdocstrings-1.0.6.tar.gz", hash = "sha256:a0b8c2bdd29a6416c80d717aa369bbf7831946bd9f23c2a66db1b1dbe7693dbd"},
+    {file = "mkdocstrings-1.0.8-py3-none-any.whl", hash = "sha256:4b03ed2b863009f1153f0d04aacb22a85b92afc28a0636d85717c92eecca638c"},
+    {file = "mkdocstrings-1.0.8.tar.gz", hash = "sha256:b50fc326230906425c82ee9ec59b80e5db00892b2b593d4d0b841a0d4acf537b"},
 ]
 
 [[package]]
@@ -1099,6 +1105,7 @@ version = "2.0.3"
 requires_python = ">=3.10"
 summary = "A Python handler for mkdocstrings."
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 dependencies = [
     "griffelib>=2.0",
     "mkdocs-autorefs>=1.4",
@@ -1112,18 +1119,19 @@ files = [
 
 [[package]]
 name = "mkdocstrings"
-version = "1.0.6"
+version = "1.0.8"
 extras = ["python"]
-requires_python = ">=3.10"
+requires_python = ">=3.11"
 summary = "Automatic documentation from sources, for MkDocs."
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 dependencies = [
     "mkdocstrings-python>=1.16.2",
-    "mkdocstrings==1.0.6",
+    "mkdocstrings==1.0.8",
 ]
 files = [
-    {file = "mkdocstrings-1.0.6-py3-none-any.whl", hash = "sha256:2703708697487d1b6d6d7b412e176fa436edf120c1bf81dc9e126b12d00893c7"},
-    {file = "mkdocstrings-1.0.6.tar.gz", hash = "sha256:a0b8c2bdd29a6416c80d717aa369bbf7831946bd9f23c2a66db1b1dbe7693dbd"},
+    {file = "mkdocstrings-1.0.8-py3-none-any.whl", hash = "sha256:4b03ed2b863009f1153f0d04aacb22a85b92afc28a0636d85717c92eecca638c"},
+    {file = "mkdocstrings-1.0.8.tar.gz", hash = "sha256:b50fc326230906425c82ee9ec59b80e5db00892b2b593d4d0b841a0d4acf537b"},
 ]
 
 [[package]]
@@ -1483,6 +1491,7 @@ version = "2.9.0.post0"
 requires_python = "!=3.0.*,!=3.1.*,!=3.2.*,>=2.7"
 summary = "Extensions to the standard Python datetime module"
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 dependencies = [
     "six>=1.5",
 ]
@@ -1600,6 +1609,7 @@ version = "1.1"
 requires_python = ">=3.9"
 summary = "A custom YAML tag for referencing environment variables in YAML files."
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 dependencies = [
     "pyyaml",
 ]
@@ -1678,6 +1688,7 @@ version = "1.17.0"
 requires_python = "!=3.0.*,!=3.1.*,!=3.2.*,>=2.7"
 summary = "Python 2 and 3 compatibility utilities"
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 files = [
     {file = "six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"},
     {file = "six-1.17.0.tar.gz", hash = "sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81"},
@@ -1864,7 +1875,7 @@ name = "typing-extensions"
 version = "4.16.0"
 requires_python = ">=3.9"
 summary = "Backported and Experimental Type Hints for Python 3.9+"
-groups = ["default", "all", "doc", "keyring", "pytest", "test", "tox"]
+groups = ["default", "all", "keyring", "pytest", "test", "tox"]
 files = [
     {file = "typing_extensions-4.16.0-py3-none-any.whl", hash = "sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"},
     {file = "typing_extensions-4.16.0.tar.gz", hash = "sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5"},
@@ -1922,6 +1933,7 @@ version = "6.0.0"
 requires_python = ">=3.9"
 summary = "Filesystem events monitoring"
 groups = ["doc"]
+marker = "python_version >= \"3.11\""
 files = [
     {file = "watchdog-6.0.0-cp310-cp310-macosx_10_9_universal2.whl", hash = "sha256:d1cdb490583ebd691c012b3d6dae011000fe42edb7a82ece80965b42abd61f26"},
     {file = "watchdog-6.0.0-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:bc64ab3bdb6a04d69d4023b29422170b74681784ffb9463ed4870cf2f3e66112"},
@@ -1970,7 +1982,6 @@ version = "0.0.67"
 requires_python = ">=3.10"
 summary = "A modern static site generator built by the creators of Material for MkDocs"
 groups = ["doc"]
-marker = "python_version >= \"3.10\""
 dependencies = [
     "click>=8.1.8",
     "deepmerge>=2.0",

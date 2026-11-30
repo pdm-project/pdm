@@ -88,8 +88,8 @@ tox = [
     "tox-pdm>=0.5",
 ]
 doc = [
-    "zensical>=0.0.28; python_version >= '3.10'",
-    "mkdocstrings[python]>=0.18",
+    "zensical>=0.0.28",
+    "mkdocstrings[python]>=1.0.7; python_version >= '3.11'",
     "setuptools>=62.3.3",
 ]
 workflow = [
