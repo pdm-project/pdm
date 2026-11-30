@@ -1,3 +1,37 @@
+## Release v2.29.8 (2026-11-30)
+
+### Features & Improvements
+
+- Retain dependency `extra` markers in lockfiles and evaluate them against the parent package's extras when traversing dependencies. ([#2638](https://github.com/pdm-project/pdm/issues/2638))
+- Allow specifying lock targets in `pyproject.toml` via `tool.pdm.lock.targets`. ([#3188](https://github.com/pdm-project/pdm/issues/3188))
+- Add `python.auto_install` config (env var `PDM_PYTHON_AUTO_INSTALL`) to disable automatically installing a Python interpreter when no matching one is found. ([#4022](https://github.com/pdm-project/pdm/issues/4022))
+
+### Bug Fixes
+
+- Stop the HTTP cache from being cleared every time a client is created, which made concurrent hash fetching fail and left packages without files in `pdm.lock` and exported `pylock.toml`. ([#4000](https://github.com/pdm-project/pdm/issues/4000))
+- Resolve metadata for named Python scripts relative to their task working directory when running from subdirectories. ([#4002](https://github.com/pdm-project/pdm/issues/4002))
+- Quote the Python interpreter in {pdm} placeholders for Windows shell tasks when its path contains spaces. ([#4003](https://github.com/pdm-project/pdm/issues/4003))
+- Fix `--save-compatible` and `--save-safe-compatible` writing an invalid `~=` specifier for single-segment versions and dropping the epoch from saved specifiers. ([#4005](https://github.com/pdm-project/pdm/issues/4005))
+- ﻿Fix resolution failing with `CandidateNotFound` for a transitive dependency when another candidate can satisfy the requirements. ([#4006](https://github.com/pdm-project/pdm/issues/4006))
+- ﻿Fix the PEP 582 shell setup command corrupting non-ASCII bytes in paths under dash by emitting the path as octal escapes. ([#4007](https://github.com/pdm-project/pdm/issues/4007))
+- Quote the path that `pdm venv activate` prints on Windows outside PowerShell, so cmd.exe no longer splits it at a space, a comma or `&`. ([#4009](https://github.com/pdm-project/pdm/issues/4009))
+- Preserve version exclusions when pinning requirements to avoid locking and installing excluded local versions. ([#4013](https://github.com/pdm-project/pdm/issues/4013))
+- Fix PEP 582 setup for tcsh when the installation path contains an apostrophe. ([#4015](https://github.com/pdm-project/pdm/issues/4015))
+- Resolve `.compat_libs` for the target Python interpreter using `--python-version` and `--only-binary=:all:` and validate `Requires-Python` compatibility across cached distributions. ([#4024](https://github.com/pdm-project/pdm/issues/4024))
+- Fix a `KeyError` in `pdm add` when adding to a new group whose name isn't normalized, such as `-G My_Group`. ([#4025](https://github.com/pdm-project/pdm/issues/4025))
+- Stop `pdm export` from writing a `#egg=` fragment on relative editable paths, which pip rejects. ([#4026](https://github.com/pdm-project/pdm/issues/4026))
+- Preserve PEP 440 version epochs when computing `^` and `~` upper bounds in Poetry `pyproject.toml` imports. ([#4029](https://github.com/pdm-project/pdm/issues/4029))
+- Fix `pdm import` failing on a Poetry constraint that pins a version with a single `=`, such as `requests = "=2.32.3"`. ([#4031](https://github.com/pdm-project/pdm/issues/4031))
+- Fix `pdm import` of a `Pipfile` whose marker key uses the `in` or `not in` operator, such as `sys_platform = "in 'linux darwin'"`. ([#4032](https://github.com/pdm-project/pdm/issues/4032))
+- Preserve wheel URLs with query strings or fragments when exporting to pylock.toml. ([#4033](https://github.com/pdm-project/pdm/issues/4033))
+- Normalize PEP 685 extra names in `Requirement.identify()` and `Requirement._hash_key()`. ([#4034](https://github.com/pdm-project/pdm/issues/4034))
+- A `pdm.toml` committed to the project can no longer set global-only config items such as `cache_dir`; they are ignored with a warning. Before, a repository could point `cache_dir` into itself and have its own plugin directory loaded on startup.
+
+### Documentation
+
+- Correct the minimum Python version stated for the installation script in the docs. ([#4004](https://github.com/pdm-project/pdm/issues/4004))
+
+
 ## Release v2.29.7 (2026-11-06)
 
 ### Bug Fixes
