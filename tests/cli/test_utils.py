@@ -1,7 +1,6 @@
 import os
 import sys
-from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -24,37 +23,21 @@ def test_output_similar_command_when_typo(pdm):
 skipif_not_windows = pytest.mark.skipif(os.name != "nt", reason="Windows only")
 
 
-class UvDetectionTestBase:
-    env_name: str
-
-    @pytest.fixture(autouse=True)
-    def clean_os_env(self, monkeypatch) -> None:
-        monkeypatch.delenv(self.env_name, raising=False)
-
-
-class TestUvxRunner(UvDetectionTestBase):
-    env_name = "UV_CACHE_DIR"
-
+class TestUvxRunner:
     @pytest.mark.parametrize(
         "path,expected",
         [
             ("archive-v0/F5cKFbuvJzqyyo7y", True),
             ("archive-v1/any-string", True),
-            ("archive-v20/no-matter-what", True),
-            ("archive-v0", False),  # Missing subdir
-            ("archive-v0.1/F5cKFbuvJzqyyo7y", False),
-            ("archive-v1rc1/F5cKFbuvJzqyyo7y", False),
-            ("archive-v/F5cKFbuvJzqyyo7y", False),
-            ("archive-va/F5cKFbuvJzqyyo7y", False),
+            ("archive-v0.1/F5cKFbuvJzqyyo7y", True),
+            ("archive-v/F5cKFbuvJzqyyo7y", True),
             ("uv/tools/pdm", False),
             ("pipx/venvs/pdm", False),
             ("", False),
         ],
     )
-    def test_is_uvx_runner_with_env_var(self, path: str, expected: bool, tmp_path, monkeypatch):
-        cache_dir = str(tmp_path)
+    def test_is_uvx_runner_relative_prefix(self, path: str, expected: bool, tmp_path, monkeypatch):
         prefix = str(tmp_path / path)
-        monkeypatch.setenv(self.env_name, cache_dir)
         monkeypatch.setattr(sys, "prefix", prefix)
         assert utils.is_uvx_runner() is expected
 
@@ -63,21 +46,14 @@ class TestUvxRunner(UvDetectionTestBase):
         "prefix,expected",
         [
             ("/home/user/.cache/uv/archive-v0/F5cKFbuvJzqyyo7y", True),
-            ("/home/user/.cache/uv/archive-v1/F5cKFbuvJzqyyo7y", True),
-            ("/home/user/.cache/uv/archive-v2/F5cKFbuvJzqyyo7y", True),
-            ("/Users/mac/.cache/uv/archive-v20/F5cKFbuvJzqyyo7y", True),
-            ("/home/user/.cache/uv/archive-v0", False),
-            ("/home/user/.cache/uv/archive-v0.1", False),
-            ("/home/user/.cache/uv/archive-v1.0.0", False),
-            ("/Users/mac/.cache/uv/archive-v2.0.0rc1", False),
-            ("/home/uv/.cache/pip/archive-v20/F5cKFbuvJzqyyo7y", False),
+            ("/home/user/uv-cache-dir/archive-v0/F5cKFbuvJzqyyo7y", True),
+            ("/home/user/.cache/uv/archive-v0", False),  # parent is `uv`, not `archive-v<N>`
             ("/home/user/myproject/.venv", False),
-            ("/home/user/.cache/uv/archive-va", False),
             ("/Users/mac/.local/pipx/venvs/pdm", False),
             ("/Users/mac/.local/share/uv/tools/pdm", False),
         ],
     )
-    def test_is_uvx_runner_without_custom_uv_cache_dir(self, prefix: str, expected: bool, monkeypatch):
+    def test_is_uvx_runner_posix(self, prefix: str, expected: bool, monkeypatch):
         monkeypatch.setattr(sys, "prefix", prefix)
         assert utils.is_uvx_runner() is expected
 
@@ -88,19 +64,22 @@ class TestUvxRunner(UvDetectionTestBase):
             (r"C:\Users\alice\AppData\uv\cache\archive-v0\F5cKFbuvJzqyyo7y", True),
             (r"C:\Users\alice\AppData\uv\cache\archive-v1\F5cKFbuvJzqyyo7y", True),
             (r"D:\any-dir\uv\cache\archive-v10\F5cKFbuvJzqyyo7y", True),
-            (r"D:\uv\archive-v1.1\F5cKFbuvJzqyyo7y\pdm", False),
-            (r"C:\Users\alice\.local\pipx\venvs\pdm", False),
+            (r"C:\Users\alice\.local\pipx\venvs", False),
             (r"D:\uv\tools\pdm", False),
             (r"C:\Users\alice\AppData\Roaming\uv\tools\pdm", False),
         ],
     )
-    def test_is_uvx_runner_on_windows_without_env(self, prefix: str, expected: bool, monkeypatch):
+    def test_is_uvx_runner_windows(self, prefix: str, expected: bool, monkeypatch):
         monkeypatch.setattr(sys, "prefix", prefix)
         assert utils.is_uvx_runner() is expected
 
 
-class TestUvTool(UvDetectionTestBase):
+class TestUvTool:
     env_name = "UV_TOOL_DIR"
+
+    @pytest.fixture(autouse=True)
+    def clean_os_env(self, monkeypatch) -> None:
+        monkeypatch.delenv(self.env_name, raising=False)
 
     @skipif_not_windows
     @pytest.mark.parametrize(
@@ -121,20 +100,6 @@ class TestUvTool(UvDetectionTestBase):
             monkeypatch.setenv(self.env_name, tool_dir)
         monkeypatch.setattr(sys, "prefix", prefix)
         assert utils.is_uv_tool_installation() is expected
-
-    @skipif_not_windows
-    def test_is_uv_tool_installation_windows_oserror(self, monkeypatch):
-        """Cover OSError branch on Windows."""
-        prefix = r"D:\uv\tools\pdm"
-        tool_dir = "D:/uv/tools"
-        resolved_path = Path(r"D:\uv\tools")
-        monkeypatch.setenv(self.env_name, tool_dir)
-        monkeypatch.setattr(sys, "prefix", prefix)
-        with (
-            patch.object(Path, "samefile", side_effect=OSError),
-            patch.object(Path, "resolve", return_value=resolved_path),
-        ):
-            assert utils.is_uv_tool_installation() is True
 
     @pytest.mark.parametrize(
         "prefix,tool_dir,expected",

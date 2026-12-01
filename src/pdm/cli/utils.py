@@ -714,18 +714,7 @@ def is_uv_tool_installation() -> bool:
 
 def is_uvx_runner() -> bool:
     """Detection of whether PDM is being run via ``uvx``."""
-    # uvx runs inside uv's cache directory, e.g.:
-    #   $UV_CACHE_DIR/archive-v0/<hash>  (when UV_CACHE_DIR is set)
-    # Default layout if UV_CACHE_DIR is not set:
-    #   - Windows: %LOCALAPPDATA%\uv\cache\archive-v0\<hash>
-    #   - Linux/macOS: ~/.cache/uv/archive-v0/<hash>
-    #     (or $XDG_CACHE_HOME/uv/archive-v0/<hash>)
-    parent = Path(sys.prefix).parent
-    if not re.fullmatch(r"archive-v\d+", parent.name):
-        return False
-    cache_dir = os.getenv("UV_CACHE_DIR")
-    target = parent.parent
-    return target == Path(cache_dir) if cache_dir else "uv" in target.parts[-2:]
+    return Path(sys.prefix).parent.name.startswith("archive-v")
 
 
 def get_dist_location(dist: Distribution) -> str:
