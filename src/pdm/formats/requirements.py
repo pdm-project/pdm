@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import posixpath
 import re
 import shlex
 import urllib.parse
@@ -245,6 +246,35 @@ def convert(project: Project, filename: PathLike, options: Namespace) -> tuple[M
     return data, settings
 
 
+def _prefix_export_path(path: str) -> str:
+    """Keep absolute and parent-relative paths, and mark other relative paths with ``./``."""
+    if path.startswith(("/", "../")) or (len(path) >= 2 and path[1] == ":"):
+        return path
+    if path == "." or path.startswith("./"):
+        return path
+    return "./" + path
+
+
+def _editable_local_requirement_line(req: FileRequirement) -> str | None:
+    """``-e`` line for a local editable directory, or None to use ``as_line()``.
+
+    Local editables without a subdirectory are already a relative path, with
+    extras on the path. A subdirectory is joined onto that same path. pip 26
+    installs ``file://...#egg=name&subdirectory=...`` and rejects
+    ``#egg=name[extra]`` as an invalid egg fragment, so extras stay off the
+    fragment.
+    """
+    if req.is_vcs or not req.editable or not req.str_path:
+        return None
+    path = req.str_path
+    if req.subdirectory:
+        path = posixpath.normpath(posixpath.join(path, req.subdirectory.replace("\\", "/")))
+        path = _prefix_export_path(path)
+    extras = f"[{','.join(sorted(req.extras))}]" if req.extras else ""
+    marker = f" {req._format_marker()}" if req.marker else ""
+    return f"-e {path}{extras}{marker}"
+
+
 def export(
     project: Project,
     candidates: list[Candidate] | list[Requirement],
@@ -262,12 +292,8 @@ def export(
         else:
             assert isinstance(candidate, Requirement)
             req = candidate
-        if isinstance(req, FileRequirement) and req.editable and req.str_path and not req.subdirectory:
-            # pip doesn't accept a `#egg=` fragment on a local path, so put the extras on the path instead.
-            extras = f"[{','.join(sorted(req.extras))}]" if req.extras else ""
-            marker = f" {req._format_marker()}" if req.marker else ""
-            line = f"-e {req.str_path}{extras}{marker}"
-        else:
+        line = _editable_local_requirement_line(req) if isinstance(req, FileRequirement) else None
+        if line is None:
             line = req.as_line()
         line = project.backend.expand_line(line, options.expandvars)
         if line in collected_req:
