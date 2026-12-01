@@ -2,11 +2,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
+from unearth import Link
+
 from pdm._types import SearchResult
 from pdm.exceptions import CandidateInfoNotFound, CandidateNotFound
 from pdm.models.candidates import Candidate
 from pdm.models.repositories.base import BaseRepository, CandidateMetadata, cache_result
 from pdm.models.requirements import Requirement, filter_requirements_with_extras
+from pdm.utils import url_without_fragments
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -14,22 +17,49 @@ if TYPE_CHECKING:
     from pdm._types import SearchResults
 
 
+def _normalize_source_url(url: str) -> str:
+    return url_without_fragments(Link(url).split_auth()[1]).rstrip("/")
+
+
+def _comes_from_source(comes_from: str, source_url: str) -> bool:
+    normalized_comes_from = _normalize_source_url(comes_from)
+    normalized_source = _normalize_source_url(source_url)
+    return normalized_comes_from == normalized_source or normalized_comes_from.startswith(f"{normalized_source}/")
+
+
 class PyPIRepository(BaseRepository):
     """Get package and metadata from PyPI source."""
 
     SEARCH_API_URL = "https://pyoven.org/api/search"
 
+    def _get_json_api_prefixes(self, candidate: Candidate) -> list[str]:
+        sources = self.get_filtered_sources(candidate.req)
+        if candidate.link is not None:
+            if candidate.link.is_file:
+                return []
+            if candidate.link.comes_from:
+                comes_from = candidate.link.comes_from
+                sources = [s for s in sources if s.url and _comes_from_source(comes_from, s.url)]
+            elif any(
+                s.type == "find_links"
+                and s.url
+                and _normalize_source_url(candidate.link.url) == _normalize_source_url(s.url)
+                for s in sources
+            ):
+                return []
+        return [
+            proc_url[:-7]  # Strip "/simple".
+            for source in sources
+            if source.type != "find_links" and source.url
+            if (proc_url := source.url.rstrip("/")).endswith("/simple")
+        ]
+
     @cache_result
-    def _get_dependencies_from_json(self, candidate: Candidate) -> CandidateMetadata:  # pragma: no cover
-        if not candidate.name or not candidate.version:
+    def _get_dependencies_from_json(self, candidate: Candidate) -> CandidateMetadata:
+        if not candidate.req.is_named or not candidate.name or not candidate.version:
             # Only look for json api for named requirements.
             raise CandidateInfoNotFound(candidate)
-        sources = self.get_filtered_sources(candidate.req)
-        url_prefixes = [
-            proc_url[:-7]  # Strip "/simple".
-            for proc_url in (raw_url.rstrip("/") for raw_url in (source.url for source in sources) if raw_url)
-            if proc_url.endswith("/simple")
-        ]
+        url_prefixes = self._get_json_api_prefixes(candidate)
         session = self.environment.session
         for prefix in url_prefixes:
             json_url = f"{prefix}/pypi/{candidate.name}/{candidate.version}/json"
