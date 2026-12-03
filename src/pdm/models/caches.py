@@ -284,19 +284,20 @@ class PackageCache:
         if dest.exists():
             return pkg
         dest.mkdir(parents=True, exist_ok=True)
-        with pkg.lock():
-            logger.info("Unpacking wheel into cached location %s", dest)
-            with zipfile.ZipFile(wheel) as zf:
-                try:
+        try:
+            with pkg.lock():
+                logger.info("Unpacking wheel into cached location %s", dest)
+                with zipfile.ZipFile(wheel) as zf:
                     for item in zf.infolist():
                         target_path = zf.extract(item, dest)
                         mode = item.external_attr >> 16
                         is_executable = bool(mode and stat.S_ISREG(mode) and mode & 0o111)
                         if is_executable:
                             make_file_executable(target_path)
-                except Exception:  # pragma: no cover
-                    pkg.cleanup()  # cleanup on any error
-                    raise
+        except Exception:
+            # Release the lock before removing its file on Windows.
+            pkg.cleanup()
+            raise
         return pkg
 
     def iter_packages(self) -> Iterable[CachedPackage]:
