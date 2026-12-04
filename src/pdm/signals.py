@@ -5,13 +5,13 @@ Example:
     ```python
     from pdm.signals import post_init, post_install
 
-    def on_post_init(project):
+    def on_post_init(project, **kwargs):
         project.core.ui.echo("Project initialized")
     # Connect to the signal
     post_init.connect(on_post_init)
     # Or use as a decorator
     @post_install.connect
-    def on_post_install(project, candidates, dry_run):
+    def on_post_install(project, packages, dry_run, **kwargs):
         project.core.ui.echo("Project install succeeded")
     ```
 """
