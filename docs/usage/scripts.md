@@ -53,7 +53,7 @@ When you run it with `pdm run test_script.py`, PDM will create a temporary envir
 │   ('10', 'Voting Guidelines')
 ]
 ```
-Add `--reuse-env` option if you want to reuse the environment created last time.
+The environment created last time is reused by default. Add `--recreate` option if you want to recreate it from scratch.
 You can also add `[tool.pdm]` section to the script metadata to configure PDM. For example:
 
 ```python
