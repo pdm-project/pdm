@@ -399,3 +399,20 @@ def test_get_metadata_for_non_existing_path(project):
     candidate = Candidate(req)
     with pytest.raises(RequirementError, match=r"The local path '.+' does not exist"):
         candidate.prepare(project.environment).metadata
+
+
+@pytest.mark.usefixtures("local_finder")
+def test_build_recovers_from_missing_cached_wheel(project, tmp_path, mocker):
+    req = parse_requirement(f"demo @ {(FIXTURES / 'artifacts/demo-0.0.1.tar.gz').as_uri()}")
+    candidate = Candidate(req)
+    prepared = candidate.prepare(project.environment)
+    prepared._obtain(allow_all=False)
+    built_wheel = FIXTURES / "artifacts/demo-0.0.1-py2.py3-none-any.whl"
+    prepared._cached = tmp_path / "missing-0.0.1-py2.py3-none-any.whl"
+
+    builder = mocker.patch("pdm.builders.WheelBuilder.build", return_value=str(built_wheel))
+    wheel = prepared.build()
+
+    builder.assert_called_once()
+    assert wheel == built_wheel
+    assert prepared._cached == built_wheel
