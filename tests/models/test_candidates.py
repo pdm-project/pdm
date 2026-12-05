@@ -8,7 +8,7 @@ from urllib.parse import quote
 import pytest
 from unearth import Link
 
-from pdm.exceptions import RequirementError
+from pdm.exceptions import CandidateInfoNotFound, RequirementError
 from pdm.formats.requirements import convert
 from pdm.models.candidates import Candidate
 from pdm.models.requirements import Requirement, parse_requirement
@@ -148,6 +148,151 @@ def test_parse_json_metadata_with_extras(project, index):
     candidate = Candidate(parse_requirement("demo[tests,security]"), "demo", "0.0.1")
     metadata = project.get_repository()._get_dependencies_from_json(candidate)
     assert to_lines(metadata.dependencies) == dependencies
+
+
+def test_json_metadata_skips_find_links_candidate(project, index):
+    project.project_config["pypi.url"] = "https://my.pypi.org/simple"
+    project.project_config["pypi.json_api"] = True
+    project.pyproject.open_for_write()
+    project.pyproject.settings["source"] = [
+        {
+            "name": "torch",
+            "url": "http://fixtures.test/index/demo.html",
+            "verify_ssl": False,
+            "type": "find_links",
+        }
+    ]
+    project.pyproject.write(False)
+    index["/pypi/demo/0.0.1/json"] = json.dumps(
+        {
+            "info": {
+                "requires_dist": ["nvidia-cuda"],
+                "requires_python": "",
+                "summary": "",
+            }
+        }
+    ).encode()
+    candidate = Candidate(
+        parse_requirement("demo"),
+        "demo",
+        "0.0.1",
+        link=Link(
+            "http://fixtures.test/artifacts/demo-0.0.1-py2.py3-none-any.whl",
+            comes_from="http://fixtures.test/index/demo.html",
+        ),
+    )
+    repo = project.get_repository()
+    with pytest.raises(CandidateInfoNotFound):
+        repo._get_dependencies_from_json(candidate)
+    deps, _, _ = repo.get_dependencies(candidate)
+    assert to_lines(deps) == ['chardet; os_name == "nt"', "idna"]
+
+
+def test_json_metadata_matches_candidate_index_source(project, index, pypi_indexes):
+    alt_index: dict[str, bytes] = {}
+    pypi_indexes["https://alt.pypi.org/"] = ({"/": FIXTURES}, alt_index, False)
+    index["/pypi/demo/0.0.1/json"] = json.dumps(
+        {"info": {"requires_dist": ["wrong-dep"], "requires_python": "", "summary": ""}}
+    ).encode()
+    alt_index["/pypi/demo/0.0.1/json"] = json.dumps(
+        {"info": {"requires_dist": ["alt-dep"], "requires_python": "", "summary": ""}}
+    ).encode()
+    project.pyproject.open_for_write()
+    project.pyproject.settings["source"] = [
+        {"name": "pypi", "url": "https://my.pypi.org/simple"},
+        {"name": "alt", "url": "https://alt.pypi.org/simple"},
+    ]
+    project.pyproject.write(False)
+    repo = project.get_repository()
+
+    alt_candidate = Candidate(
+        parse_requirement("demo"),
+        "demo",
+        "0.0.1",
+        link=Link("https://alt.pypi.org/files/demo-0.0.1.whl", comes_from="https://alt.pypi.org/simple/demo/"),
+    )
+    assert to_lines(repo._get_dependencies_from_json(alt_candidate).dependencies) == ["alt-dep"]
+
+    # When the matching source returns 404, do not fall back to another index.
+    del alt_index["/pypi/demo/0.0.1/json"]
+    with pytest.raises(CandidateInfoNotFound):
+        repo._get_dependencies_from_json(alt_candidate)
+
+    # Do not match URL prefixes across path segment boundaries.
+    boundary_candidate = Candidate(
+        parse_requirement("demo"),
+        "demo",
+        "0.0.1",
+        link=Link("https://my.pypi.org/files/demo-0.0.1.whl", comes_from="https://my.pypi.org/simple2/demo/"),
+    )
+    with pytest.raises(CandidateInfoNotFound):
+        repo._get_dependencies_from_json(boundary_candidate)
+
+    # Match even when the configured source URL carries credentials.
+    project.pyproject.open_for_write()
+    project.pyproject.settings["source"] = [
+        {"name": "pypi", "url": "https://user:pass@my.pypi.org/simple"},
+    ]
+    project.pyproject.write(False)
+    repo = project.get_repository()
+    auth_candidate = Candidate(
+        parse_requirement("demo"),
+        "demo",
+        "0.0.1",
+        link=Link("https://my.pypi.org/files/demo-0.0.1.whl", comes_from="https://my.pypi.org/simple/demo/"),
+    )
+    assert to_lines(repo._get_dependencies_from_json(auth_candidate).dependencies) == ["wrong-dep"]
+
+
+def test_json_metadata_skips_non_named_local_and_find_links_sources(project, index):
+    project.project_config["pypi.url"] = "https://my.pypi.org/simple"
+    index["/pypi/demo/0.0.1/json"] = json.dumps(
+        {"info": {"requires_dist": ["wrong-dep"], "requires_python": "", "summary": ""}}
+    ).encode()
+    repo = project.get_repository()
+
+    non_named = Candidate(
+        parse_requirement("demo @ http://fixtures.test/artifacts/demo-0.0.1-py2.py3-none-any.whl"),
+        "demo",
+        "0.0.1",
+    )
+    with pytest.raises(CandidateInfoNotFound):
+        repo._get_dependencies_from_json(non_named)
+
+    local_candidate = Candidate(
+        parse_requirement("demo"),
+        "demo",
+        "0.0.1",
+        link=Link((FIXTURES / "artifacts/demo-0.0.1-py2.py3-none-any.whl").as_uri()),
+    )
+    with pytest.raises(CandidateInfoNotFound):
+        repo._get_dependencies_from_json(local_candidate)
+
+    project.pyproject.open_for_write()
+    project.pyproject.settings["source"] = [
+        {
+            "name": "direct",
+            "url": "http://fixtures.test/artifacts/demo-0.0.1-py2.py3-none-any.whl",
+            "verify_ssl": False,
+            "type": "find_links",
+        },
+        {"name": "pypi", "url": "https://my.pypi.org/simple", "type": "find_links"},
+    ]
+    project.pyproject.write(False)
+    repo = project.get_repository()
+
+    direct_candidate = Candidate(
+        parse_requirement("demo"),
+        "demo",
+        "0.0.1",
+        link=Link("http://fixtures.test/artifacts/demo-0.0.1-py2.py3-none-any.whl"),
+    )
+    with pytest.raises(CandidateInfoNotFound):
+        repo._get_dependencies_from_json(direct_candidate)
+
+    no_link_candidate = Candidate(parse_requirement("demo"), "demo", "0.0.1")
+    with pytest.raises(CandidateInfoNotFound):
+        repo._get_dependencies_from_json(no_link_candidate)
 
 
 @pytest.mark.usefixtures("local_finder")

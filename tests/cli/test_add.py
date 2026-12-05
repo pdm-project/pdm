@@ -1,4 +1,9 @@
+import hashlib
+import json
 import shutil
+import zipfile
+from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from unearth import Link
@@ -491,3 +496,137 @@ def test_add_save_compatible_unusual_versions(project, repository, pdm, args, ve
     repository.add_candidate("foo", version)
     pdm(["add", *args, "foo"], obj=project, strict=True)
     assert project.pyproject.metadata["dependencies"] == [expected]
+
+
+def _make_wheel(dest: Path, name: str, version: str, tag: str, requires_dist: list[str]) -> tuple[str, str]:
+    dist = name.replace("-", "_")
+    meta = [
+        "Metadata-Version: 2.1",
+        f"Name: {name}",
+        f"Version: {version}",
+        "Requires-Python: >=3.8",
+        *(f"Requires-Dist: {dep}" for dep in requires_dist),
+    ]
+    wheel_meta = f"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: false\nTag: {tag}\n"
+    whl_path = dest / f"{dist}-{version}-{tag}.whl"
+    with zipfile.ZipFile(whl_path, "w") as zf:
+        zf.writestr(f"{dist}/__init__.py", f"__version__ = {version!r}\n")
+        zf.writestr(f"{dist}-{version}.dist-info/METADATA", "\n".join(meta) + "\n")
+        zf.writestr(f"{dist}-{version}.dist-info/WHEEL", wheel_meta)
+        zf.writestr(f"{dist}-{version}.dist-info/RECORD", "")
+    return whl_path.name, hashlib.sha256(whl_path.read_bytes()).hexdigest()
+
+
+def _setup_torch_find_links_env(
+    project,
+    tmp_path: Path,
+    index: dict[str, bytes],
+    pypi_indexes,
+    *,
+    fl_wheels: list[tuple[str, str, list[str]]],
+    pypi_torch_tags: list[str],
+    json_api: bool,
+    respect_source_order: bool = False,
+) -> None:
+    pypi_dir = tmp_path / "pypi_files"
+    fl_dir = tmp_path / "fl_files"
+    pypi_dir.mkdir()
+    fl_dir.mkdir()
+    pypi_indexes["http://pypi-files.test/"] = {"/": pypi_dir}
+    pypi_indexes["http://torch.test/"] = {"/": fl_dir}
+
+    pypi_packages: dict[str, list[tuple[str, str]]] = {
+        "torch": [
+            _make_wheel(pypi_dir, "torch", "2.2.1", tag, ["filelock", "nvidia-cuda==12.1"]) for tag in pypi_torch_tags
+        ],
+        "filelock": [_make_wheel(pypi_dir, "filelock", "3.13.1", "py3-none-any", [])],
+        "nvidia-cuda": [_make_wheel(pypi_dir, "nvidia-cuda", "12.1", "py3-none-any", [])],
+        "sentence-transformers": [
+            _make_wheel(pypi_dir, "sentence-transformers", "2.6.0", "py3-none-any", ["torch>=2.2.1"])
+        ],
+    }
+    for pkg, items in pypi_packages.items():
+        links = "\n".join(f'<a href="http://pypi-files.test/{fn}#sha256={h}">{fn}</a><br/>' for fn, h in items)
+        index[f"/simple/{pkg}/"] = f"<html><body>{links}</body></html>".encode()
+    index["/pypi/torch/2.2.1/json"] = json.dumps(
+        {
+            "info": {
+                "requires_dist": ["filelock", "nvidia-cuda==12.1"],
+                "requires_python": ">=3.8",
+                "summary": "",
+            }
+        }
+    ).encode()
+
+    fl_built = [_make_wheel(fl_dir, "torch", ver, tag, deps) for ver, tag, deps in fl_wheels]
+    fl_links = "\n".join(f'<a href="http://torch.test/{quote(fn)}#sha256={h}">{fn}</a><br/>' for fn, h in fl_built)
+    (fl_dir / "torch_stable.html").write_text(f"<html><body>{fl_links}</body></html>", encoding="utf-8")
+
+    project.project_config["pypi.json_api"] = json_api
+    project.pyproject.open_for_write()
+    project.pyproject.metadata["requires-python"] = ">=3.8"
+    fl_source = {
+        "name": "torch",
+        "url": "http://torch.test/torch_stable.html",
+        "verify_ssl": False,
+        "type": "find_links",
+    }
+    if respect_source_order:
+        project.pyproject.settings["source"] = [
+            fl_source,
+            {"name": "pypi", "url": "https://my.pypi.org/simple"},
+        ]
+        project.pyproject.settings["resolution"] = {"respect-source-order": True}
+    else:
+        project.project_config["pypi.url"] = "https://my.pypi.org/simple"
+        project.pyproject.settings["source"] = [fl_source]
+    project.pyproject.settings["dev-dependencies"] = {"pipeline": ["torch<3.0.0,>=2.2.1"]}
+    project.pyproject.write()
+    project._environment = None
+
+
+@pytest.mark.parametrize("json_api", [False, True])
+def test_add_preserves_find_links_cpu_dependencies(project, pdm, tmp_path, index, pypi_indexes, json_api):
+    _setup_torch_find_links_env(
+        project,
+        tmp_path,
+        index,
+        pypi_indexes,
+        fl_wheels=[("2.2.1+cpu", "py3-none-any", ["filelock"])],
+        pypi_torch_tags=["py3-none-any"],
+        json_api=json_api,
+    )
+
+    pdm(["lock"], obj=project, strict=True, cleanup=False)
+    pdm(["add", "--no-sync", "-dG", "pipeline", "sentence-transformers"], obj=project, strict=True)
+
+    locked_repo = project.get_locked_repository()
+    assert "nvidia-cuda" not in locked_repo.all_candidates
+    torch_entry = next(pkg for pkg in locked_repo.packages.values() if pkg.candidate.name == "torch")
+    assert torch_entry.candidate.version == "2.2.1"
+    assert torch_entry.dependencies == ["filelock"]
+
+
+def test_lock_and_add_find_links_with_json_api_non_local_version(project, pdm, tmp_path, index, pypi_indexes):
+    _setup_torch_find_links_env(
+        project,
+        tmp_path,
+        index,
+        pypi_indexes,
+        fl_wheels=[("2.2.1", "cp311-none-macosx_11_0_arm64", ["filelock"])],
+        pypi_torch_tags=["cp311-none-macosx_11_0_arm64"],
+        json_api=True,
+        respect_source_order=True,
+    )
+
+    pdm(["lock", "--python", "3.11", "--platform", "macos_arm64"], obj=project, strict=True, cleanup=False)
+    locked_after_lock = project.get_locked_repository()
+    assert "nvidia-cuda" not in locked_after_lock.all_candidates
+    torch_after_lock = next(pkg for pkg in locked_after_lock.packages.values() if pkg.candidate.name == "torch")
+    assert torch_after_lock.dependencies == ["filelock"]
+
+    pdm(["add", "--no-sync", "-dG", "pipeline", "sentence-transformers"], obj=project, strict=True)
+    locked_after_add = project.get_locked_repository()
+    assert "nvidia-cuda" not in locked_after_add.all_candidates
+    torch_after_add = next(pkg for pkg in locked_after_add.packages.values() if pkg.candidate.name == "torch")
+    assert torch_after_add.dependencies == ["filelock"]
