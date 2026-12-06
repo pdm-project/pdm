@@ -41,6 +41,7 @@ class _MissingIndexLinkFilter(logging.Filter):
             return False
         return True
 
+
 DEFAULT_THEME = {
     "primary": "cyan",
     "success": "green",
