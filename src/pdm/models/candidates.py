@@ -429,11 +429,12 @@ class PreparedCandidate:
     def build(self) -> Path:
         """Call PEP 517 build hook to build the candidate into a wheel"""
         self._obtain(allow_all=False)
-        if self._cached:
+        if self._cached and self._cached.is_file():
             return self._cached
+        self._cached = None
         if not self.req.editable:
             cached = self._get_build_cache()
-            if cached:
+            if cached and cached.is_file():
                 return cached
         assert self._source_dir, "Source directory isn't ready yet"
         builder_cls = EditableBuilder if self.req.editable else WheelBuilder
@@ -452,8 +453,10 @@ class PreparedCandidate:
         :param allow_all: If true, don't validate the wheel tag nor hashes
         :param unpack: Whether to download and unpack the link if it's not local
         """
-        if self._cached and self._wheel_compatible(self._cached.name, allow_all):
+        if self._cached and self._cached.is_file() and self._wheel_compatible(self._cached.name, allow_all):
             return
+        if self._cached and not self._cached.is_file():
+            self._cached = None
 
         if self._source_dir and self._source_dir.exists():
             return
@@ -534,8 +537,9 @@ class PreparedCandidate:
         if self._metadata_dir:
             return im.PathDistribution(Path(self._metadata_dir))
 
-        if self._cached:
+        if self._cached and self._cached.is_file():
             return self._get_metadata_from_wheel(self._cached)
+        self._cached = None
 
         assert self.link is not None
         if self.link.dist_info_metadata:
@@ -545,8 +549,9 @@ class PreparedCandidate:
                 return dist
 
         self._unpack(validate_hashes=False)
-        if self._cached:  # check again if the wheel is downloaded to local
+        if self._cached and self._cached.is_file():  # check again if the wheel is downloaded to local
             return self._get_metadata_from_wheel(self._cached)
+        self._cached = None
 
         assert self._unpacked_dir, "Source directory isn't ready yet"
         pyproject_toml = self._unpacked_dir / "pyproject.toml"
