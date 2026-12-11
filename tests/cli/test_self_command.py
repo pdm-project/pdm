@@ -118,6 +118,16 @@ def test_self_update(pdm, mock_pip, mock_latest_pdm_version, args, expected):
     mock_pip.assert_called_with(ANY, expected)
 
 
+def test_self_update_reports_no_compatible_release(pdm, mock_pip, mock_latest_pdm_version):
+    mock_latest_pdm_version.return_value = None
+
+    result = pdm(["self", "update"])
+
+    assert result.exit_code != 0
+    assert "No compatible PDM release was found in the configured index." in result.stderr
+    mock_pip.assert_not_called()
+
+
 def test_self_update_already_latest(pdm, mock_pip, mock_latest_pdm_version):
     mock_latest_pdm_version.return_value = "0.0.0"
 

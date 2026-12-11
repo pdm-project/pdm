@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from pdm import termui
 from pdm.cli.commands.base import BaseCommand
 from pdm.cli.options import verbose_option
+from pdm.exceptions import PdmUsageError
 from pdm.utils import is_in_zipapp
 
 if TYPE_CHECKING:
@@ -252,7 +253,8 @@ class UpdateCommand(BaseCommand):
             version: str | None = "HEAD"
         else:
             version = get_latest_pdm_version_from_pypi(project, options.pre)
-            assert version is not None, "No version found"
+            if version is None:
+                raise PdmUsageError("No compatible PDM release was found in the configured index.")
             if parse_version(__version__) >= parse_version(version):
                 project.core.ui.echo(f"Already up-to-date: [primary]{__version__}[/]")
                 return
