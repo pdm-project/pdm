@@ -103,10 +103,9 @@ class PdmFormatter(argparse.RawDescriptionHelpFormatter):
             for line in help_lines[1:]:
                 parts.append("{:>{}}{}\n".format("", help_position, line))
 
-        # or add a newline if the description doesn't end with one
-        elif not action_header.endswith("\n"):
-            if action_header:
-                parts.append("\n")
+        # or add a newline if the action header is missing one
+        elif action_header and not action_header.endswith("\n"):
+            parts.append("\n")
 
         # cancel out extra indent when action_header is empty
         if not action_header:
