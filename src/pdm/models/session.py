@@ -45,13 +45,49 @@ CACHES_TTL = 7 * 24 * 60 * 60  # 7 days
 MAX_RETRIES = 4
 
 
+def _create_ssl_context(verify: bool | SSLContext | str) -> SSLContext:
+    import ssl
+
+    if isinstance(verify, bool):
+        if verify:
+            return ssl.create_default_context()
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+    if isinstance(verify, str):
+        if os.path.isdir(verify):
+            return ssl.create_default_context(capath=verify)
+        return ssl.create_default_context(cafile=verify)
+    if verify is _ssl_context:
+        return _create_truststore_ssl_context() or ssl.create_default_context()
+    return verify
+
+
+def _build_ssl_verify(
+    verify: bool | SSLContext | str,
+    cert: tuple[str, str | None] | None,
+) -> bool | SSLContext:
+    if cert is None and not isinstance(verify, str):
+        return verify
+    ctx = _create_ssl_context(verify)
+    if cert is not None:
+        ctx.load_cert_chain(*cert)
+    return ctx
+
+
 @cache
 def _get_transport(
     verify: bool | SSLContext | str = True,
     cert: tuple[str, str | None] | None = None,
     proxy: httpx2.Proxy | None = None,
 ) -> httpx2.BaseTransport:
-    return httpx2.HTTPTransport(verify=verify, cert=cert, trust_env=True, proxy=proxy, retries=MAX_RETRIES)
+    return httpx2.HTTPTransport(
+        verify=_build_ssl_verify(verify, cert),
+        trust_env=True,
+        proxy=proxy,
+        retries=MAX_RETRIES,
+    )
 
 
 class ThreadedSyncSqliteStorage(hishel.SqliteStorage):
@@ -169,7 +205,7 @@ class PDMPyPIClient(PyPIClient):
         else:
             verify = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE") or _ssl_context or True
         if source.client_cert:
-            cert = (source.client_cert, source.client_key)
+            cert = (source.client_cert, source.client_key or None)
         else:
             cert = None
         source_url = httpx2.URL(cast(str, source.url))
