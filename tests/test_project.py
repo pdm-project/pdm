@@ -12,7 +12,7 @@ from pytest_httpserver import HTTPServer
 
 from pdm.compat import tomllib
 from pdm.environments import PythonEnvironment
-from pdm.exceptions import PdmException, PdmUsageError, ProjectError
+from pdm.exceptions import PDMDeprecationWarning, PdmException, PdmUsageError, ProjectError
 from pdm.models.requirements import parse_requirement
 from pdm.models.specifiers import PySpecSet
 from pdm.models.venv import get_venv_python
@@ -62,6 +62,19 @@ def test_atomic_toml_write_preserves_line_endings(tmp_path, core):
     content = target.read_bytes()
     assert b"\r\n" in content
     assert b"\n" not in content.replace(b"\r\n", b"")
+
+
+def test_pyproject_write_without_open_for_write(tmp_path, core):
+    target = tmp_path / "pyproject.toml"
+    target.write_text('[project]\nname = "demo"\nversion = "0.1.0"\n', encoding="utf-8")
+    pyproject = PyProject(target, ui=core.ui)
+    pyproject.metadata["version"] = "0.2.0"
+
+    with pytest.warns(PDMDeprecationWarning, match="without calling open_for_write"):
+        pyproject.write(show_message=False)
+
+    with target.open("rb") as fp:
+        assert tomllib.load(fp)["project"] == {"name": "demo", "version": "0.2.0"}
 
 
 def get_python_versions() -> list[PythonVersion]:

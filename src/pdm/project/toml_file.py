@@ -9,7 +9,7 @@ import tomlkit
 
 from pdm import termui
 from pdm.compat import tomllib
-from pdm.utils import atomic_open_for_write
+from pdm.utils import atomic_open_for_write, deprecation_warning
 
 
 class TOMLFile:
@@ -61,7 +61,11 @@ class TOMLFile:
 
     def write(self) -> None:
         if not self._for_write:
-            raise RuntimeError("TOMLFile not opened for write. Call open_for_write() first.")
+            deprecation_warning(
+                f"Writing {self._path.name} without calling open_for_write() first is deprecated, "
+                "call it before modifying the data.",
+                stacklevel=3,
+            )
         self._path.parent.mkdir(parents=True, exist_ok=True)
         if isinstance(self._data, tomlkit.TOMLDocument):
             data = self._data
