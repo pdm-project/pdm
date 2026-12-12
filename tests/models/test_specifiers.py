@@ -1,6 +1,7 @@
 import pytest
 
 from pdm.exceptions import InvalidPyVersion
+from pdm.models.markers import get_marker
 from pdm.models.specifiers import PySpecSet, _convert_spec, _fix_py4k, get_specifier
 from pdm.models.versions import Version
 
@@ -173,6 +174,24 @@ def test_as_marker_string_variants():
     assert "python_version>='3.9'" in marker
     assert "3.10.0" in marker
     assert "3.11.1" in marker
+
+
+@pytest.mark.parametrize(
+    "spec,marker",
+    [
+        (">3.8", "python_full_version>'3.8'"),
+        ("<=3.8", "python_full_version<='3.8'"),
+        ("==3.8", "python_full_version=='3.8'"),
+        (">3.8,<3.12", "python_version<'3.12' and python_full_version>'3.8'"),
+        (">=3.8", "python_version>='3.8'"),
+        ("<3.8", "python_version<'3.8'"),
+        ("==3.8.*", "python_version=='3.8'"),
+    ],
+)
+def test_as_marker_string_keeps_patch_releases(spec, marker):
+    assert PySpecSet(spec).as_marker_string() == marker
+    # The marker must describe the same versions as the specifier it came from.
+    assert get_marker(marker).split_pyspec()[1] == PySpecSet(spec)
 
 
 def test_convert_union_specifier_and_fix_py4k():
