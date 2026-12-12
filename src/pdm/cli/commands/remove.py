@@ -116,7 +116,7 @@ class Command(BaseCommand):
 
         if not dry_run:
             project.pyproject.write()
-        if lock_groups and group not in lock_groups:
+        if lock_groups and normalize_name(group) not in lock_groups:
             project.core.ui.warn(f"Group [success]{group}[/] isn't in lockfile, skipping lock.")
             return
         # It may remove the whole group, exclude it from lock groups first
