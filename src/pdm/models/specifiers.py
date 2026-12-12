@@ -237,7 +237,10 @@ def _convert_spec(specifier: VersionSpecifier) -> str:
     full_excludes: list[str] = []
     for spec in sorted(specifier.to_specifierset(), key=attrgetter("version")):
         op, version = spec.operator, spec.version
-        if len(version.split(".")) < 3:
+        # `python_version` only carries X.Y, so it can't tell 3.8.0 from 3.8.10.
+        # That is fine for `>=3.8` or `<3.8`, but `>3.8`, `<=3.8` and `==3.8`
+        # draw the line at 3.8.0 itself and need the full version.
+        if len(version.split(".")) < 3 and (op not in (">", "<=", "==") or version.endswith(".*")):
             key = "python_version"
         else:
             key = "python_full_version"
