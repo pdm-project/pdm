@@ -486,3 +486,24 @@ def test_resolve_record_markers(resolve, repository, project):
 )
 def test_requirement_from_override(name, value, output):
     assert get_requirement_from_override(name, value) == output
+
+
+def test_yanked_candidate_not_leaked_to_other_platform(resolve, repository):
+    repository.add_candidate("foo", "1.0.0")
+    repository.add_candidate("foo", "2.0.0", yanked=True)
+
+    # A yanked version pinned for one platform must not satisfy a range
+    # requirement for another platform in the same (universal) resolution.
+    # PDM locks one version per package in a single target, so this fails
+    # cleanly instead of leaking the yanked version onto the other platform.
+    with pytest.raises(ResolutionImpossible):
+        resolve(
+            [
+                "foo>=1.0.0; sys_platform == 'darwin'",
+                "foo==2.0.0; sys_platform == 'win32'",
+            ]
+        )
+
+    # When every requirement pins the yanked version it is still accepted.
+    result = resolve(["foo==2.0.0"])
+    assert result["foo"].version == "2.0.0"

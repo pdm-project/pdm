@@ -132,9 +132,13 @@ class RepositoryData:
     def load_fixtures(pypi_json: Path) -> dict[str, Any]:
         return json.loads(pypi_json.read_text())
 
-    def add_candidate(self, name: str, version: str, requires_python: str = "") -> None:
+    def add_candidate(
+        self, name: str, version: str, requires_python: str = "", yanked: bool = False
+    ) -> None:
         pypi_data = self.pypi_data.setdefault(normalize_name(name), {}).setdefault(version, {})
         pypi_data["requires_python"] = requires_python
+        if yanked:
+            pypi_data["yanked"] = "broken"
 
     def add_dependencies(self, name: str, version: str, requirements: list[str]) -> None:
         pypi_data = self.pypi_data[normalize_name(name)][version]
@@ -197,7 +201,10 @@ class TestRepository(BaseRepository):
                 version=version,
             )
             c.requires_python = candidate.get("requires_python", "")
-            c.link = Link(f"https://mypypi.org/packages/{c.name}-{c.version}.tar.gz")
+            c.link = Link(
+                f"https://mypypi.org/packages/{c.name}-{c.version}.tar.gz",
+                yank_reason=candidate.get("yanked"),
+            )
             yield c
 
 

@@ -325,10 +325,24 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                 # requirement back with the candidate since it is used by `get_dependencies()`.
                 can.copy_with(original_req) if extras else can
                 for can in candidates
-                if can not in incompat and all(self.is_satisfied_by(r, can) for r in reqs)
+                if can not in incompat
+                and all(self.is_satisfied_by(r, can) for r in reqs)
+                and self._is_yanked_allowed(can, reqs)
             )
 
         return matches_gen
+
+    def _is_yanked_allowed(self, candidate: Candidate, reqs: list[Requirement]) -> bool:
+        """A yanked candidate is allowed only when every requirement pins that version.
+
+        The resolver merges requirements for different platforms into one candidate set,
+        but allows yanked versions only for pinned requirements. A yanked version that is
+        pinned for one platform must not leak into the others.
+        """
+        link = candidate.link
+        if link is None or not link.is_yanked:
+            return True
+        return all(r.is_pinned and r.specifier.contains(candidate.version, True) for r in reqs if r.is_named)
 
     def _compare_file_reqs(self, req1: FileRequirement, req2: FileRequirement) -> bool:
         backend = self.repository.environment.project.backend
