@@ -132,9 +132,7 @@ class RepositoryData:
     def load_fixtures(pypi_json: Path) -> dict[str, Any]:
         return json.loads(pypi_json.read_text())
 
-    def add_candidate(
-        self, name: str, version: str, requires_python: str = "", yanked: bool = False
-    ) -> None:
+    def add_candidate(self, name: str, version: str, requires_python: str = "", yanked: bool = False) -> None:
         pypi_data = self.pypi_data.setdefault(normalize_name(name), {}).setdefault(version, {})
         pypi_data["requires_python"] = requires_python
         if yanked:
