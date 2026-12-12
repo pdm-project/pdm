@@ -480,7 +480,15 @@ class ReusePinProvider(BaseProvider):
                 yield from super_find()
                 return
             requested_req = next(filter(lambda r: r.is_named, requirements[identifier]), None)
+            override = self.overrides.get(identifier) or self.overrides.get(strip_extras(identifier)[0])
             for pin in self.iter_reuse_candidates(identifier, requested_req):
+                if (
+                    override is not None
+                    and override.is_named
+                    and pin.version is not None
+                    and not override.specifier.contains(pin.version, True)
+                ):
+                    continue
                 if identifier not in self.overrides and pin.req.is_named:
                     pin = pin.copy_with(min(requirements[identifier], key=self.requirement_preference))
                 incompat = list(incompatibilities[identifier])

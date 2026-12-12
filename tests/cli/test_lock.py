@@ -1402,3 +1402,15 @@ def test_lock_with_invalid_python_requirement(project, pdm):
     assert "requests" in project.get_locked_repository().candidates
     assert "python" not in project.get_locked_repository().candidates
     assert "The 'python' requirement is not necessary and will be ignored." in result.stderr
+
+
+def test_lock_update_reuse_applies_new_override(project, repository, pdm):
+    repository.add_candidate("foo", "0.1.0")
+    repository.add_candidate("foo", "0.2.0")
+    project.add_dependencies(["foo<0.2"])
+    pdm(["lock"], obj=project, strict=True)
+    assert project.get_locked_repository().candidates["foo"].version == "0.1.0"
+
+    project.pyproject.settings["resolution"] = {"overrides": {"foo": "==0.2.0"}}
+    pdm(["lock", "--update-reuse"], obj=project, strict=True)
+    assert project.get_locked_repository().candidates["foo"].version == "0.2.0"
