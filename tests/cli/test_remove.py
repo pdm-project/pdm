@@ -208,3 +208,16 @@ def test_remove_package_with_group_include(project, pdm):
     pdm(["lock"], obj=project, strict=True)
     pdm(["remove", "--no-sync", "-Gserve", "django"], obj=project, strict=True)
     assert "django" not in project.pyproject.dependency_groups["serve"]
+
+
+def test_remove_package_from_non_normalized_group(project, working_set, dev_option, pdm):
+    pdm(["add", *dev_option, "-G", "My_Group", "requests", "pytz"], obj=project, strict=True)
+    result = pdm(["remove", *dev_option, "-G", "My_Group", "pytz"], obj=project, strict=True)
+    assert "isn't in lockfile, skipping lock." not in result.stderr
+    project.lockfile.reload()
+    locked_candidates = project.get_locked_repository().candidates
+    assert "pytz" not in locked_candidates
+    assert "requests" in locked_candidates
+    assert "pytz" not in working_set
+    assert "requests" in working_set
+    assert "my-group" in project.lockfile.groups
