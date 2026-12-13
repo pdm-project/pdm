@@ -940,6 +940,11 @@ def test_list_csv_include_exclude(project, pdm):
     [
         ({"License-Expression": "Apache-2.0 OR BSD-2-Clause"}, "Apache-2.0 OR BSD-2-Clause"),
         ({"License-Expression": "MIT", "License": "MIT\n\nPermission is hereby granted"}, "MIT"),
+        (
+            {"License-Expression": "Apache-2.0 OR BSD-2-Clause OR BSD-3-Clause OR MIT OR MPL-2.0"},
+            "Apache-2.0 OR BSD-2-Clause OR BSD-3-Clause OR MIT OR MPL-2.0",
+        ),
+        ({"License": "A" * 51, "Classifier": "License :: OSI Approved :: MIT License"}, "MIT License"),
         ({"License": "BSD"}, "BSD"),
         ({"Classifier": "License :: OSI Approved :: MIT License"}, "MIT License"),
     ],
