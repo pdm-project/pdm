@@ -573,3 +573,48 @@ def test_read_pylock_compound_marker_extras_or_platform(project, platform, group
         assert (str(result[0].candidate.req.marker) if result[0].candidate.req.marker else None) == expected_marker
     else:
         assert result == []
+
+
+def test_pylock_merge_result_append_unions_markers_without_stale_platform(project):
+    from pdm.formats.pylock import PyLockConverter
+    from pdm.models.markers import get_marker
+
+    project.pyproject.settings["dev-dependencies"] = {"dev": ["demo"]}
+    windows = EnvSpec.from_spec(">=3.10", "windows")
+    linux = EnvSpec.from_spec(">=3.10", "linux")
+    lockfile = {
+        "lock-version": "1.0",
+        "created-by": "pdm",
+        "packages": [
+            {
+                "name": "demo",
+                "version": "1.0.0",
+                "marker": "'dev' in dependency_groups and sys_platform == 'win32'",
+            },
+            {
+                "name": "win-only",
+                "version": "1.0.0",
+                "marker": "sys_platform == 'win32'",
+            },
+        ],
+        "tool": {"pdm": {"targets": [windows.as_dict()]}},
+    }
+    repository = LockedRepository(lockfile, [], project.environment, env_spec=linux)
+
+    incoming = make_candidate("demo==1.0.0; sys_platform == 'linux'", version="1.0.0")
+    incoming.req.groups = ["default"]
+    repository.merge_result(linux, [Package(incoming)])
+
+    assert [pkg.candidate.name for pkg in repository.evaluate_candidates(["default"])] == ["demo"]
+
+    repository.env_spec = windows
+    assert [pkg.candidate.name for pkg in repository.evaluate_candidates(["dev"])] == ["demo", "win-only"]
+    assert [pkg.candidate.name for pkg in repository.evaluate_candidates(["default"])] == ["win-only"]
+
+    doc = PyLockConverter(project, repository).convert()
+    by_name = {pkg["name"]: pkg for pkg in doc["packages"]}
+    assert get_marker(by_name["demo"]["marker"]) == get_marker(
+        "('dev' in dependency_groups and sys_platform == 'win32') or "
+        "(sys_platform == 'linux' and 'default' in dependency_groups)"
+    )
+    assert get_marker(by_name["win-only"]["marker"]) == get_marker("sys_platform == 'win32'")
