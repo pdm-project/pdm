@@ -70,6 +70,11 @@ class Command(BaseCommand):
     def handle(self, project: Project, options: argparse.Namespace) -> None:
         from pdm.models.repositories.lock import Package
 
+        if options.format == "pylock" and options.pyproject:
+            raise PdmUsageError("The --pyproject option is only supported for requirements export.")
+        if not options.pyproject and not project.lockfile.exists():
+            raise PdmUsageError("No lockfile found, please run `pdm lock` first.")
+
         selection = GroupSelection.from_options(project, options)
         if options.format == "pylock":
             locked_repository = project.get_locked_repository()
@@ -95,8 +100,6 @@ class Command(BaseCommand):
             all_deps = project._resolve_dependencies(list(selection))
             packages = [r for group in selection for r in project.get_dependencies(group, all_deps)]
         else:
-            if not project.lockfile.exists():
-                raise PdmUsageError("No lockfile found, please run `pdm lock` first.")
             if FLAG_INHERIT_METADATA not in project.lockfile.strategy:
                 raise PdmUsageError(
                     "Can't export a lock file without environment markers, please re-generate the lock file with `inherit_metadata` strategy."
