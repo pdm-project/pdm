@@ -463,3 +463,113 @@ def test_read_pylock_named_local_sdist_preserves_fragment(project):
         assert (prepared._unpacked_dir / "PKG-INFO").read_bytes() == metadata.read()
     assert prepared.link.url == candidate.link.url == url
     assert path.read_bytes() == content
+
+
+@pytest.mark.parametrize(
+    ("platform", "groups", "expected_marker"),
+    [
+        ("macos_arm64", ["default"], None),
+        ("macos_arm64", ["dev"], 'sys_platform == "darwin"'),
+        ("manylinux_2_17_x86_64", ["default"], 'sys_platform == "linux"'),
+        ("manylinux_2_17_x86_64", ["dev"], None),
+    ],
+)
+def test_read_pylock_compound_marker_or_groups_and_platforms(project, platform, groups, expected_marker):
+    project.pyproject.settings["dependency-groups"] = {"dev": ["demo"]}
+    lockfile = {
+        "lock-version": "1.0",
+        "created-by": "test",
+        "packages": [
+            {
+                "name": "demo",
+                "version": "1.0.0",
+                "marker": "('dev' in dependency_groups and sys_platform == 'darwin') or ('default' in dependency_groups and sys_platform == 'linux')",
+            }
+        ],
+    }
+    repository = LockedRepository(
+        lockfile, [], project.environment, env_spec=EnvSpec.from_spec(requires_python=">=3.10", platform=platform)
+    )
+
+    result = list(repository.evaluate_candidates(groups))
+    if expected_marker is None:
+        assert result == []
+    else:
+        assert [pkg.candidate.name for pkg in result] == ["demo"]
+        assert str(result[0].candidate.req.marker) == expected_marker
+
+    # Repeated calls with different groups must not mutate stored package markers.
+    other = list(
+        repository.evaluate_candidates(["dev"] if groups == ["default"] else ["default"], evaluate_markers=False)
+    )
+    assert len(other) == 1
+
+
+@pytest.mark.parametrize(
+    ("platform", "groups", "expected_included", "expected_marker"),
+    [
+        ("macos_arm64", ["dev"], True, None),
+        ("macos_arm64", ["default"], False, 'sys_platform == "win32"'),
+        ("windows", ["default"], True, 'sys_platform == "win32"'),
+    ],
+)
+def test_read_pylock_compound_marker_group_or_platform(project, platform, groups, expected_included, expected_marker):
+    project.pyproject.settings["dependency-groups"] = {"dev": ["demo"]}
+    lockfile = {
+        "lock-version": "1.0",
+        "created-by": "test",
+        "packages": [
+            {
+                "name": "demo",
+                "version": "1.0.0",
+                "marker": "'dev' in dependency_groups or sys_platform == 'win32'",
+            }
+        ],
+    }
+    repository = LockedRepository(
+        lockfile, [], project.environment, env_spec=EnvSpec.from_spec(requires_python=">=3.10", platform=platform)
+    )
+
+    result = list(repository.evaluate_candidates(groups))
+    if expected_included:
+        assert [pkg.candidate.name for pkg in result] == ["demo"]
+        assert (str(result[0].candidate.req.marker) if result[0].candidate.req.marker else None) == expected_marker
+    else:
+        assert result == []
+
+    exported = list(repository.evaluate_candidates(groups, evaluate_markers=False))
+    assert [pkg.candidate.name for pkg in exported] == ["demo"]
+    assert (str(exported[0].candidate.req.marker) if exported[0].candidate.req.marker else None) == expected_marker
+
+
+@pytest.mark.parametrize(
+    ("platform", "groups", "expected_included", "expected_marker"),
+    [
+        ("macos_arm64", ["default", "foo"], True, None),
+        ("macos_arm64", ["default"], False, 'sys_platform == "win32"'),
+        ("windows", ["default"], True, 'sys_platform == "win32"'),
+    ],
+)
+def test_read_pylock_compound_marker_extras_or_platform(project, platform, groups, expected_included, expected_marker):
+    project.pyproject.metadata["optional-dependencies"] = {"foo": ["demo"]}
+    lockfile = {
+        "lock-version": "1.0",
+        "created-by": "test",
+        "packages": [
+            {
+                "name": "demo",
+                "version": "1.0.0",
+                "marker": "'foo' in extras or sys_platform == 'win32'",
+            }
+        ],
+    }
+    repository = LockedRepository(
+        lockfile, [], project.environment, env_spec=EnvSpec.from_spec(requires_python=">=3.10", platform=platform)
+    )
+
+    result = list(repository.evaluate_candidates(groups))
+    if expected_included:
+        assert [pkg.candidate.name for pkg in result] == ["demo"]
+        assert (str(result[0].candidate.req.marker) if result[0].candidate.req.marker else None) == expected_marker
+    else:
+        assert result == []

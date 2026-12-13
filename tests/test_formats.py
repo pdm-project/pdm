@@ -1425,6 +1425,48 @@ def test_export_from_pylock_not_empty(core, pdm):
     assert any(pkg in output for pkg in ["chardet", "idna"]), "Expected at least some packages in output"
 
 
+def test_export_requirements_from_pylock_compound_markers(project, pdm):
+    project.pyproject.settings["dev-dependencies"] = {"dev": ["pkg-a", "pkg-b"]}
+    (project.root / "pylock.toml").write_text(
+        """
+lock-version = "1.0"
+created-by = "pdm"
+
+[[packages]]
+name = "pkg-a"
+version = "1.0.0"
+marker = "'dev' in dependency_groups or sys_platform == 'win32'"
+
+[[packages]]
+name = "pkg-b"
+version = "1.0.0"
+marker = "('dev' in dependency_groups and sys_platform == 'darwin') or ('default' in dependency_groups and sys_platform == 'linux')"
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    with cd(project.root):
+        dev_result = pdm(
+            ["export", "-f", "requirements", "-L", "pylock.toml", "-G", "dev", "--no-default", "--no-hashes"],
+            obj=project,
+            strict=True,
+        )
+        dev_lines = [
+            line.strip() for line in dev_result.stdout.splitlines() if line.strip() and not line.startswith("#")
+        ]
+        assert dev_lines == ["pkg-a==1.0.0", 'pkg-b==1.0.0; sys_platform == "darwin"']
+
+        prod_result = pdm(
+            ["export", "-f", "requirements", "-L", "pylock.toml", "--prod", "--no-hashes"],
+            obj=project,
+            strict=True,
+        )
+        prod_lines = [
+            line.strip() for line in prod_result.stdout.splitlines() if line.strip() and not line.startswith("#")
+        ]
+        assert prod_lines == ['pkg-a==1.0.0; sys_platform == "win32"', 'pkg-b==1.0.0; sys_platform == "linux"']
+
+
 def test_parse_uv_lock_drops_the_placeholder_root(project):
     """A project with no name gets a placeholder in the generated pyproject.toml,
     so uv writes the root entry under that name. It must not become a dependency."""
