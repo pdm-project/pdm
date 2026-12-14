@@ -565,6 +565,43 @@ def test_build_uv_lock_with_local_path_wheel(project):
     assert wheel_entry["hash"] == "sha256:dummy"
 
 
+def test_build_uv_lock_selects_pylock_variant_by_package_marker(project):
+    lockfile = {
+        "lock-version": "1.0",
+        "created-by": "pdm",
+        "packages": [
+            {
+                "name": "pkg",
+                "version": "1.0.0",
+                "marker": "sys_platform == 'win32'",
+            },
+            {
+                "name": "pkg",
+                "version": "2.0.0",
+                "marker": "sys_platform == 'linux'",
+            },
+        ],
+    }
+    locked_repo = LockedRepository(lockfile, project.sources, project.environment)
+    req = parse_requirement("pkg; sys_platform == 'linux'")
+    req.groups = ["default"]
+
+    with uv_file_builder(project, ">=3.10", [req], locked_repo) as builder:
+        path = builder.build_uv_lock()
+        with path.open("rb") as fp:
+            data = tomllib.load(fp)
+
+    root_pkg = next(p for p in data["package"] if p["name"] != "pkg")
+    assert root_pkg["dependencies"] == [
+        {
+            "name": "pkg",
+            "version": "2.0.0",
+            "source": {"registry": "https://pypi.org/simple"},
+            "marker": 'sys_platform == "linux"',
+        }
+    ]
+
+
 def test_convert_poetry(project):
     golden_file = FIXTURES / "pyproject.toml"
     assert poetry.check_fingerprint(project, golden_file)

@@ -618,3 +618,32 @@ def test_pylock_merge_result_append_unions_markers_without_stale_platform(projec
         "(sys_platform == 'linux' and 'default' in dependency_groups)"
     )
     assert get_marker(by_name["win-only"]["marker"]) == get_marker("sys_platform == 'win32'")
+
+
+def test_pylock_merge_result_preserves_python_constraint_per_group(project):
+    project.pyproject.metadata["requires-python"] = ">=3.9"
+    project.pyproject.settings["dev-dependencies"] = {"dev": ["demo"]}
+    lockfile = {
+        "lock-version": "1.0",
+        "created-by": "pdm",
+        "packages": [
+            {
+                "name": "demo",
+                "version": "1.0.0",
+                "marker": "'default' in dependency_groups and python_version >= '3.12'",
+            }
+        ],
+    }
+    py310 = EnvSpec.from_spec("==3.10")
+    py312 = EnvSpec.from_spec("==3.12")
+    repository = LockedRepository(lockfile, [], project.environment, env_spec=py310)
+
+    incoming = make_candidate("demo==1.0.0; python_version >= '3.9'", version="1.0.0")
+    incoming.req.groups = ["dev"]
+    repository.merge_result(py310, [Package(incoming)])
+
+    assert list(repository.evaluate_candidates(["default"])) == []
+    assert [pkg.candidate.name for pkg in repository.evaluate_candidates(["dev"])] == ["demo"]
+
+    repository.env_spec = py312
+    assert [pkg.candidate.name for pkg in repository.evaluate_candidates(["default"])] == ["demo"]

@@ -367,9 +367,6 @@ class LockedRepository(BaseRepository):
                     merged_marker = _full_package_marker(existing, self.environment.project) | _full_package_marker(
                         entry, self.environment.project
                     )
-                    bare_marker, py_spec = Marker(merged_marker).split_pyspec()
-                    if py_spec.is_superset(self.environment.python_requires):
-                        merged_marker = bare_marker.inner
                     existing.candidate.req = dataclasses.replace(existing.candidate.req, marker=None, groups=[])
                     self.packages[key] = dataclasses.replace(existing, marker=merged_marker)
                 else:

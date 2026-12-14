@@ -10,9 +10,10 @@ from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import tomlkit
+from dep_logic.markers import BaseMarker
 
 from pdm.models.candidates import Candidate
-from pdm.models.markers import Marker, get_marker
+from pdm.models.markers import Marker, evaluate_marker_groups, get_marker
 from pdm.models.repositories import LockedRepository, Package
 from pdm.models.requirements import (
     FileRequirement,
@@ -256,7 +257,7 @@ class _UvFileBuilder:
                 continue
             if not package.candidate.req.extras:
                 deps = [
-                    self._make_dependency(package.candidate, dep)
+                    self._make_dependency(package, dep)
                     for dep in filter_requirements_with_extras(package.dependencies, ())
                 ]
                 result["dependencies"] = [dep for dep in deps if dep is not None]
@@ -264,7 +265,7 @@ class _UvFileBuilder:
                 for extra in package.candidate.req.extras:
                     if extra not in optional_dependencies:
                         deps = [
-                            self._make_dependency(package.candidate, dep)
+                            self._make_dependency(package, dep)
                             for dep in filter_requirements_with_extras(
                                 package.dependencies, (extra,), include_default=True
                             )
@@ -276,15 +277,26 @@ class _UvFileBuilder:
             result["optional-dependencies"] = optional_dependencies
         return result
 
-    def _make_dependency(self, parent: Candidate | None, req: Requirement) -> dict[str, Any] | None:
+    def _entry_marker(self, package: Package, req: Requirement | None = None) -> Marker:
+        marker = package.candidate.req.marker or get_marker("")
+        if isinstance(package.marker, BaseMarker) and not package.marker.is_any():
+            if req is not None and req.groups:
+                extras, dependency_groups = self.project.split_extras_groups(list(req.groups))
+                pkg_marker = evaluate_marker_groups(package.marker, extras, dependency_groups)
+            else:
+                pkg_marker = package.marker
+            marker &= Marker(pkg_marker)
+        return marker
+
+    def _make_dependency(self, parent: Package | None, req: Requirement) -> dict[str, Any] | None:
         locked_repo = self.locked_repository
         parent_marker = req.marker or get_marker("")
         if parent is not None:
-            parent_marker &= parent.req.marker or get_marker("")
+            parent_marker &= self._entry_marker(parent)
         matching_entries = [e for k, e in locked_repo.packages.items() if k[0] == req.key]
 
-        def marker_match(marker: Marker | None) -> bool:
-            return not (parent_marker & (marker or get_marker(""))).is_empty()
+        def marker_match(entry: Package) -> bool:
+            return not (parent_marker & self._entry_marker(entry, req if parent is None else None)).is_empty()
 
         if not matching_entries:
             return None
@@ -293,7 +305,7 @@ class _UvFileBuilder:
             candidate = matching_entries[0].candidate
             multiple = False
         else:
-            candidate = next(e.candidate for e in matching_entries if marker_match(e.candidate.req.marker))
+            candidate = next(e.candidate for e in matching_entries if marker_match(e))
             multiple = True
         result.update({"name": candidate.name})
         if multiple:
