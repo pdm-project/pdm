@@ -247,3 +247,12 @@ def test_run_pip_uv_without_upgrade_strategy(project, mocker):
     self_cmd.run_pip(project, ["install", "demo"])
 
     assert run.call_args.args[0] == ["uv", "pip", "install", "demo", "--python", self_cmd.sys.executable]
+
+
+def test_self_update_no_version_found(pdm, mocker):
+    mocker.patch("pdm.cli.actions.get_latest_pdm_version_from_pypi", return_value=None)
+
+    result = pdm(["self", "update"])
+
+    assert result.exit_code == 1
+    assert "No compatible PDM release was found in the configured index." in result.stderr

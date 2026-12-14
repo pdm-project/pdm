@@ -252,7 +252,12 @@ class UpdateCommand(BaseCommand):
             version: str | None = "HEAD"
         else:
             version = get_latest_pdm_version_from_pypi(project, options.pre)
-            assert version is not None, "No version found"
+            if version is None:
+                project.core.ui.echo(
+                    "[error]No compatible PDM release was found in the configured index.[/]",
+                    err=True,
+                )
+                sys.exit(1)
             if parse_version(__version__) >= parse_version(version):
                 project.core.ui.echo(f"Already up-to-date: [primary]{__version__}[/]")
                 return
