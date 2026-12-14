@@ -33,6 +33,15 @@ unearth_logger.addHandler(logging.NullHandler())
 unearth_logger.propagate = False
 unearth_logger.setLevel(logging.DEBUG)
 
+
+class _MissingIndexLinkFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        if msg.startswith("Failed to collect links from "):
+            return False
+        return True
+
+
 DEFAULT_THEME = {
     "primary": "cyan",
     "success": "green",
@@ -270,6 +279,7 @@ class UI:
             handler.setLevel(logging.DEBUG)
 
         handler.setFormatter(logging.Formatter("%(name)s: %(message)s"))
+        handler.addFilter(_MissingIndexLinkFilter())
         logger.addHandler(handler)
         unearth_logger.addHandler(handler)
 
@@ -294,6 +304,7 @@ class UI:
             self.exit_stack.callback(cleanup)
         finally:
             logger.removeHandler(handler)
+            handler.removeFilter(_MissingIndexLinkFilter())
             unearth_logger.removeHandler(handler)
             handler.close()
 
