@@ -160,9 +160,9 @@ class _UvFileBuilder:
         dependencies: list[dict[str, Any]] = []
         optional_dependencies: dict[str, list[dict[str, Any]]] = {}
         for req in self.requirements:
-            if (dep := self._make_dependency(None, req)) is None:
-                continue
             for group in req.groups:
+                if (dep := self._make_dependency(None, req, group=group)) is None:
+                    continue
                 if group == "default":
                     target_group = dependencies
                 else:
@@ -277,18 +277,20 @@ class _UvFileBuilder:
             result["optional-dependencies"] = optional_dependencies
         return result
 
-    def _entry_marker(self, package: Package, req: Requirement | None = None) -> Marker:
+    def _entry_marker(self, package: Package, group: str | None = None) -> Marker:
         marker = package.candidate.req.marker or get_marker("")
         if isinstance(package.marker, BaseMarker) and not package.marker.is_any():
-            if req is not None and req.groups:
-                extras, dependency_groups = self.project.split_extras_groups(list(req.groups))
+            if group is not None:
+                extras, dependency_groups = self.project.split_extras_groups([group])
                 pkg_marker = evaluate_marker_groups(package.marker, extras, dependency_groups)
             else:
                 pkg_marker = package.marker
             marker &= Marker(pkg_marker)
         return marker
 
-    def _make_dependency(self, parent: Package | None, req: Requirement) -> dict[str, Any] | None:
+    def _make_dependency(
+        self, parent: Package | None, req: Requirement, group: str | None = None
+    ) -> dict[str, Any] | None:
         locked_repo = self.locked_repository
         parent_marker = req.marker or get_marker("")
         if parent is not None:
@@ -296,7 +298,7 @@ class _UvFileBuilder:
         matching_entries = [e for k, e in locked_repo.packages.items() if k[0] == req.key]
 
         def marker_match(entry: Package) -> bool:
-            return not (parent_marker & self._entry_marker(entry, req if parent is None else None)).is_empty()
+            return not (parent_marker & self._entry_marker(entry, group)).is_empty()
 
         if not matching_entries:
             return None
@@ -305,7 +307,9 @@ class _UvFileBuilder:
             candidate = matching_entries[0].candidate
             multiple = False
         else:
-            candidate = next(e.candidate for e in matching_entries if marker_match(e))
+            candidate = next((e.candidate for e in matching_entries if marker_match(e)), None)
+            if candidate is None:
+                return None
             multiple = True
         result.update({"name": candidate.name})
         if multiple:

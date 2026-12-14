@@ -602,6 +602,52 @@ def test_build_uv_lock_selects_pylock_variant_by_package_marker(project):
     ]
 
 
+def test_build_uv_lock_selects_pylock_variant_per_group(project):
+    project.pyproject.settings["dev-dependencies"] = {"dev": ["pkg"]}
+    lockfile = {
+        "lock-version": "1.0",
+        "created-by": "pdm",
+        "packages": [
+            {
+                "name": "pkg",
+                "version": "2.0.0",
+                "marker": "'dev' in dependency_groups",
+            },
+            {
+                "name": "pkg",
+                "version": "1.0.0",
+                "marker": "'default' in dependency_groups and 'dev' not in dependency_groups",
+            },
+        ],
+    }
+    locked_repo = LockedRepository(lockfile, project.sources, project.environment)
+    req = parse_requirement("pkg")
+    req.groups = ["default", "dev"]
+
+    with uv_file_builder(project, ">=3.10", [req], locked_repo) as builder:
+        path = builder.build_uv_lock()
+        with path.open("rb") as fp:
+            data = tomllib.load(fp)
+
+    root_pkg = next(p for p in data["package"] if p["name"] != "pkg")
+    assert root_pkg["dependencies"] == [
+        {
+            "name": "pkg",
+            "version": "1.0.0",
+            "source": {"registry": "https://pypi.org/simple"},
+        }
+    ]
+    assert root_pkg["optional-dependencies"] == {
+        "dev": [
+            {
+                "name": "pkg",
+                "version": "2.0.0",
+                "source": {"registry": "https://pypi.org/simple"},
+            }
+        ]
+    }
+
+
 def test_convert_poetry(project):
     golden_file = FIXTURES / "pyproject.toml"
     assert poetry.check_fingerprint(project, golden_file)
