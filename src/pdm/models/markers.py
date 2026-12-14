@@ -174,6 +174,10 @@ def _build_pyspec_from_marker(marker: BaseMarker) -> PySpecSet:
         return reduce(operator.and_, (_build_pyspec_from_marker(m) for m in marker.markers))
     elif isinstance(marker, MarkerUnion):
         return reduce(operator.or_, (_build_pyspec_from_marker(m) for m in marker.markers))
+    elif isinstance(marker, EmptyMarker):
+        return PySpecSet("<empty>")
+    elif isinstance(marker, AnyMarker):
+        return PySpecSet()
     else:  # pragma: no cover
         raise TypeError(f"Unsupported marker type: {type(marker)}")
 

@@ -38,6 +38,14 @@ def test_split_pyspec(original, marker, py_spec):
     assert b == PySpecSet(py_spec)
 
 
+def test_split_pyspec_empty_marker():
+    m = get_marker("sys_platform == 'win32' and sys_platform == 'linux'")
+    assert m.is_empty()
+    a, b = m.split_pyspec()
+    assert isinstance(a, type(m)) and a.is_empty()
+    assert b.is_empty()
+
+
 @pytest.mark.parametrize(
     "marker,env_spec,expected",
     [
