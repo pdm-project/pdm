@@ -249,6 +249,23 @@ def test_show_self_package(project, pdm):
     assert "test-project\n0.0.0\n" == result.output
 
 
+def test_export_pylock_requires_lockfile(pdm, project):
+    output = project.root / "exported.pylock.toml"
+    result = pdm(["export", "-f", "pylock", "-o", str(output)], obj=project)
+
+    assert result.exit_code == 1
+    assert "No lockfile found, please run `pdm lock` first." in result.stderr
+    assert not output.exists()
+
+
+def test_export_pylock_rejects_pyproject(pdm, fixture_project):
+    project = fixture_project("demo-package")
+    result = pdm(["export", "-f", "pylock", "--pyproject"], obj=project)
+
+    assert result.exit_code == 1
+    assert "The --pyproject option is only supported for requirements export." in result.stderr
+
+
 def test_export_to_requirements_txt(pdm, fixture_project):
     project = fixture_project("demo-package")
     requirements_txt = project.root / "requirements.txt"
