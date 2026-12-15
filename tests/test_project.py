@@ -380,6 +380,31 @@ def test_ignore_saved_python(project, monkeypatch):
     assert project.python.executable == project.root / "venv" / scripts / f"python{suffix}"
 
 
+def test_untrusted_project_pdm_python_is_ignored(project, monkeypatch):
+    # A `.pdm-python` shipped in a checkout must not point the interpreter at a
+    # repository-local script, or probing it would run that code. See GHSA-5cwc-6mr9-96wr.
+    monkeypatch.delenv("PDM_PYTHON", raising=False)
+    repo_script = project.root / "tools" / "python"
+    repo_script.parent.mkdir(parents=True, exist_ok=True)
+    repo_script.touch()
+    assert project._is_untrusted_project_python(str(repo_script)) is True
+    assert project._is_untrusted_project_python("tools/python") is True
+    # An absolute interpreter outside the project is trusted.
+    assert project._is_untrusted_project_python(sys.executable) is False
+    # An explicit PDM_PYTHON is the user's own choice, so it stays trusted.
+    monkeypatch.setenv("PDM_PYTHON", str(repo_script))
+    assert project._is_untrusted_project_python(str(repo_script)) is False
+
+
+def test_in_project_venv_python_is_trusted(project):
+    scripts = "Scripts" if os.name == "nt" else "bin"
+    suffix = ".exe" if os.name == "nt" else ""
+    venv.create(project.root / ".venv", symlinks=True)
+    venv_python = project.root / ".venv" / scripts / f"python{suffix}"
+    # A venv PDM would create inside the project is a legitimate saved interpreter.
+    assert project._is_untrusted_project_python(str(venv_python)) is False
+
+
 def test_select_dependencies(project):
     project.pyproject.metadata["dependencies"] = ["requests"]
     project.pyproject.metadata["optional-dependencies"] = {

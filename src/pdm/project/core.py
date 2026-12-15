@@ -321,6 +321,36 @@ class Project:
         with open_for_write_no_symlink(python_file) as fp:
             fp.write(value)
 
+    def _is_untrusted_project_python(self, saved_path: str) -> bool:
+        """Whether ``saved_path`` is a project-local interpreter PDM did not create.
+
+        ``.pdm-python`` / ``.pdm.toml`` travel with a checkout, so a path they point to
+        inside the project may be attacker-controlled. Executing it to read its version
+        would run that code (GHSA-5cwc-6mr9-96wr). A path given through ``PDM_PYTHON`` is
+        the user's own choice and stays trusted.
+        """
+        from pdm.cli.commands.venv.utils import iter_venvs
+
+        if os.getenv("PDM_PYTHON"):
+            return False
+        resolved = Path(saved_path)
+        if not resolved.is_absolute():
+            resolved = self.root / resolved
+        try:
+            resolved = resolved.resolve()
+            root = self.root.resolve()
+        except OSError:
+            return False
+        if not is_path_relative_to(resolved, root):
+            return False
+        for _, venv in iter_venvs(self):
+            try:
+                if is_path_relative_to(resolved, Path(venv.root).resolve()):
+                    return False
+            except OSError:
+                continue
+        return True
+
     def resolve_interpreter(self) -> PythonInfo:
         """Get the Python interpreter path."""
         from pdm.cli.commands.venv.utils import iter_venvs
@@ -341,16 +371,28 @@ class Project:
         config = self.config
         saved_path = self._saved_python
         if saved_path and not ensure_boolean(os.getenv("PDM_IGNORE_SAVED_PYTHON")):
-            python = PythonInfo.from_path(saved_path)
-            if match_version(python):
-                return python
-            elif not python.valid:
-                note("The saved Python interpreter does not exist or broken. Trying to find another one.")
-            else:
+            if self._is_untrusted_project_python(saved_path):
+                # A `.pdm-python` (or legacy `.pdm.toml`) can be shipped in a checkout, but it is
+                # machine-local state that must not select the interpreter: probing a project-local
+                # path for its version executes it, so a committed one would run repository code on
+                # `pdm lock`/`list`/`info`/`outdated`. Ignore it unless it is a venv PDM created.
+                # Set `PDM_PYTHON` to use such a path on purpose. See GHSA-5cwc-6mr9-96wr.
                 note(
-                    "The saved Python interpreter doesn't match the project's requirement. Trying to find another one."
+                    "Ignoring the saved Python interpreter because it points inside the project and "
+                    "was not created by PDM. Set [success]PDM_PYTHON[/] to use it explicitly."
                 )
-            self._saved_python = None  # Clear the saved path if it doesn't match
+            else:
+                python = PythonInfo.from_path(saved_path)
+                if match_version(python):
+                    return python
+                elif not python.valid:
+                    note("The saved Python interpreter does not exist or broken. Trying to find another one.")
+                else:
+                    note(
+                        "The saved Python interpreter doesn't match the project's requirement. "
+                        "Trying to find another one."
+                    )
+                self._saved_python = None  # Clear the saved path if it doesn't match
 
         if config.get("python.use_venv") and not self.is_global:
             # Resolve virtual environments from env-vars
