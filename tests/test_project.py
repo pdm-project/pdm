@@ -382,13 +382,19 @@ def test_ignore_saved_python(project, monkeypatch):
 
 def test_untrusted_project_pdm_python_is_ignored(project, monkeypatch):
     # A `.pdm-python` shipped in a checkout must not point the interpreter at a
-    # repository-local script, or probing it would run that code. See GHSA-5cwc-6mr9-96wr.
+    # repository-local path, or probing it would run that code. See GHSA-5cwc-6mr9-96wr.
     monkeypatch.delenv("PDM_PYTHON", raising=False)
     repo_script = project.root / "tools" / "python"
     repo_script.parent.mkdir(parents=True, exist_ok=True)
     repo_script.touch()
+    # An absolute path inside the project is not trusted.
     assert project._is_untrusted_project_python(str(repo_script)) is True
+    # A relative path is never trusted (PDM only ever saves an absolute one, and a relative one
+    # is resolved against the current directory when probed).
     assert project._is_untrusted_project_python("tools/python") is True
+    assert project._is_untrusted_project_python("../tools/python") is True
+    # A shipped in-project venv is not an escape hatch: a path inside it is still untrusted.
+    assert project._is_untrusted_project_python(str(project.root / ".venv" / "bin" / "python")) is True
     # An absolute interpreter outside the project is trusted.
     assert project._is_untrusted_project_python(sys.executable) is False
     # An explicit PDM_PYTHON is the user's own choice, so it stays trusted.
@@ -396,13 +402,18 @@ def test_untrusted_project_pdm_python_is_ignored(project, monkeypatch):
     assert project._is_untrusted_project_python(str(repo_script)) is False
 
 
-def test_in_project_venv_python_is_trusted(project):
+def test_in_project_venv_still_resolved_when_saved_python_ignored(project, monkeypatch):
+    # Ignoring an in-project `.pdm-python` must not break the normal in-project venv: the
+    # dedicated venv discovery still finds and uses it.
+    monkeypatch.delenv("PDM_PYTHON", raising=False)
+    project.project_config["python.use_venv"] = True
+    project._python = None
     scripts = "Scripts" if os.name == "nt" else "bin"
     suffix = ".exe" if os.name == "nt" else ""
     venv.create(project.root / ".venv", symlinks=True)
     venv_python = project.root / ".venv" / scripts / f"python{suffix}"
-    # A venv PDM would create inside the project is a legitimate saved interpreter.
-    assert project._is_untrusted_project_python(str(venv_python)) is False
+    project.root.joinpath(".pdm-python").write_text(str(venv_python), "utf-8")
+    assert project.python.executable == venv_python
 
 
 def test_select_dependencies(project):

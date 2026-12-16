@@ -322,34 +322,33 @@ class Project:
             fp.write(value)
 
     def _is_untrusted_project_python(self, saved_path: str) -> bool:
-        """Whether ``saved_path`` is a project-local interpreter PDM did not create.
+        """Whether ``saved_path`` is an interpreter a checkout could control.
 
-        ``.pdm-python`` / ``.pdm.toml`` travel with a checkout, so a path they point to
-        inside the project may be attacker-controlled. Executing it to read its version
-        would run that code (GHSA-5cwc-6mr9-96wr). A path given through ``PDM_PYTHON`` is
-        the user's own choice and stays trusted.
+        ``.pdm-python`` / ``.pdm.toml`` travel with a checkout, so a path they point to that
+        resolves inside the project may be attacker-controlled. Executing it to read its version
+        would run that code (GHSA-5cwc-6mr9-96wr). The rules, in order:
+
+        - A path given through ``PDM_PYTHON`` is the user's own choice and stays trusted.
+        - PDM only ever saves an absolute interpreter path, so a relative one can only come from a
+          committed file. It is also resolved against the current directory when probed, which this
+          method cannot assume, so it is never trusted.
+        - An absolute path that resolves inside the project is not trusted. An in-project
+          virtualenv is still used, through the dedicated venv discovery later in
+          ``resolve_interpreter``, not through this saved-path shortcut, so legitimate
+          ``.venv`` workflows keep working. A location-only exemption is unsafe because a
+          checkout can ship a ``.venv`` with an executable stand-in at ``bin/python``.
         """
-        from pdm.cli.commands.venv.utils import iter_venvs
-
         if os.getenv("PDM_PYTHON"):
             return False
-        resolved = Path(saved_path)
-        if not resolved.is_absolute():
-            resolved = self.root / resolved
+        path = Path(saved_path)
+        if not path.is_absolute():
+            return True
         try:
-            resolved = resolved.resolve()
+            resolved = path.resolve()
             root = self.root.resolve()
-        except OSError:
-            return False
-        if not is_path_relative_to(resolved, root):
-            return False
-        for _, venv in iter_venvs(self):
-            try:
-                if is_path_relative_to(resolved, Path(venv.root).resolve()):
-                    return False
-            except OSError:
-                continue
-        return True
+        except (OSError, RuntimeError):  # RuntimeError: symlink loop before Python 3.13
+            return True
+        return is_path_relative_to(resolved, root)
 
     def resolve_interpreter(self) -> PythonInfo:
         """Get the Python interpreter path."""
