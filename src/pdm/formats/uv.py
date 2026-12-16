@@ -307,9 +307,10 @@ class _UvFileBuilder:
             candidate = matching_entries[0].candidate
             multiple = False
         else:
-            candidate = next((e.candidate for e in matching_entries if marker_match(e)), None)
-            if candidate is None:
+            matched = next((e.candidate for e in matching_entries if marker_match(e)), None)
+            if matched is None:
                 return None
+            candidate = matched
             multiple = True
         result.update({"name": candidate.name})
         if multiple:
