@@ -36,10 +36,7 @@ unearth_logger.setLevel(logging.DEBUG)
 
 class _MissingIndexLinkFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        msg = record.getMessage()
-        if msg.startswith("Failed to collect links from "):
-            return False
-        return True
+        return not record.getMessage().startswith("Failed to collect links from ")
 
 
 DEFAULT_THEME = {
