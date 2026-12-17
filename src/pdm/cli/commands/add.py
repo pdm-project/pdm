@@ -53,8 +53,8 @@ class Command(BaseCommand):
             "Writes the requested requirements to pyproject.toml, resolves them with the previously locked groups, "
             "and updates the lockfile. The target dependency group is added to the locked groups; a new lockfile "
             "includes the default and target groups. Installs packages from the target group without removing "
-            "unrelated installed packages. Use --no-sync to leave the environment unchanged, "
-            "or --no-save to install without writing project files."
+            "unrelated installed packages. Use --no-sync to leave the environment unchanged. "
+            "Use --no-save to install without writing project files."
         )
         parser.add_argument(
             "-d",
