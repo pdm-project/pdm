@@ -92,3 +92,45 @@ def test_match_env_spec(marker, env_spec, expected):
 )
 def test_evaluate_extra_markers(marker, extras, expected):
     assert get_marker(marker).evaluate_extras(extras) == get_marker(expected)
+
+
+@pytest.mark.parametrize(
+    "marker, extras, groups, expected",
+    [
+        ("", (), (), ""),
+        ("<empty>", (), (), "<empty>"),
+        ("os_name == 'nt'", (), ("dev",), "os_name == 'nt'"),
+        (
+            "'dev' in dependency_groups or sys_platform == 'win32'",
+            (),
+            ("dev",),
+            "",
+        ),
+        (
+            "'dev' in dependency_groups or sys_platform == 'win32'",
+            (),
+            (),
+            'sys_platform == "win32"',
+        ),
+        (
+            "('dev' in dependency_groups and sys_platform == 'darwin') or ('default' in dependency_groups and sys_platform == 'linux')",
+            (),
+            ("default",),
+            'sys_platform == "linux"',
+        ),
+        (
+            "('dev' in dependency_groups and sys_platform == 'darwin') or ('test' in dependency_groups and sys_platform == 'linux')",
+            (),
+            ("default",),
+            "<empty>",
+        ),
+        (
+            "('dev' in dependency_groups and extra == 'foo' and sys_platform == 'darwin') or ('default' in dependency_groups and sys_platform == 'linux')",
+            ("foo",),
+            ("dev",),
+            'sys_platform == "darwin"',
+        ),
+    ],
+)
+def test_evaluate_extras_and_groups(marker, extras, groups, expected):
+    assert get_marker(marker).evaluate_extras_and_groups(extras, groups) == get_marker(expected)
