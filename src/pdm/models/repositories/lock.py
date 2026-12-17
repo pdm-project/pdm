@@ -133,7 +133,9 @@ class LockedRepository(BaseRepository):
                     package_marker = get_marker(cast(str, package["marker"]))
                     req_marker = exclude_multi(package_marker, "extras", "dependency_groups")
                     group_marker = package_marker.inner.only("extras", "dependency_groups")
-                    mentions_groups = package_marker.inner.without_extras().exclude("dependency_groups") != package_marker.inner
+                    mentions_groups = (
+                        package_marker.inner.without_extras().exclude("dependency_groups") != package_marker.inner
+                    )
                     # Preserve the original compound marker when group/extras are mixed
                     # with environment markers (OR), because splitting loses structure.
                     if mentions_groups and not req_marker.is_any() and isinstance(package_marker.inner, MarkerUnion):

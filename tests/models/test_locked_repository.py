@@ -464,6 +464,7 @@ def test_read_pylock_named_local_sdist_preserves_fragment(project):
     assert prepared.link.url == candidate.link.url == url
     assert path.read_bytes() == content
 
+
 def test_read_pylock_compound_group_env_markers_sync_prod(project):
     lockfile = {
         "lock-version": "1.0",
@@ -482,7 +483,9 @@ def test_read_pylock_compound_group_env_markers_sync_prod(project):
         ],
     }
 
-    repository = LockedRepository(lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64"))
+    repository = LockedRepository(
+        lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64")
+    )
 
     prod = {p.candidate.name for p in repository.evaluate_candidates(["default"])}
     assert prod == set()
@@ -509,7 +512,9 @@ def test_read_pylock_compound_group_env_markers_export_marker(project):
         ],
     }
 
-    repository = LockedRepository(lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64"))
+    repository = LockedRepository(
+        lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64")
+    )
 
     dev = {p.candidate.name: p.candidate.req.marker for p in repository.evaluate_candidates(["dev"])}
     assert set(dev) == {"six", "packaging"}
