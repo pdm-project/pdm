@@ -71,6 +71,7 @@ By default, `sync` selects the recorded locked groups, so the two cleanup modes 
 ### Control resolution, writes, and installation separately
 
 - `pdm add --no-sync` and `pdm update --no-sync` leave installed packages unchanged while updating the project/lock state described above.
+- `pdm add --no-save <package>` installs a package into the project environment without updating the project or lock file. Use it for developer-specific tools. A later clean sync can remove packages installed this way.
 - `pdm lock --check` checks freshness and exits without installing packages. `pdm install --check` refuses a missing or outdated lock, but **still installs** the selected dependencies when the lock is fresh.
 - `pdm lock --refresh` refreshes lock input metadata and artifact hashes without changing the pinned versions. It does not resolve a new set of dependency versions.
 - `--frozen-lockfile` prevents **writing** the lock file; it does not prohibit resolution. For example, `pdm install --frozen-lockfile` can resolve and install dependencies without creating a lock file. `pdm add --frozen-lockfile --no-sync` can change declarations without resolving or installing them.

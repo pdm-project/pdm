@@ -40,6 +40,29 @@ def test_add_package(project, working_set, dev_option, pdm):
         assert package in working_set
 
 
+
+@pytest.mark.parametrize("existing_lockfile", [False, True])
+def test_add_package_no_save(project, working_set, pdm, existing_lockfile):
+    if existing_lockfile:
+        pdm(["lock"], obj=project, strict=True)
+
+    pyproject_file = project.root / "pyproject.toml"
+    lockfile = project.root / "pdm.lock"
+    original_project = pyproject_file.read_bytes()
+    original_lock = lockfile.read_bytes() if existing_lockfile else None
+
+    pdm(["add", "--no-save", "requests"], obj=project, strict=True)
+
+    for package in ("requests", "idna", "chardet", "urllib3", "certifi"):
+        assert package in working_set
+    assert pyproject_file.read_bytes() == original_project
+    assert "requests" not in project.pyproject.metadata["dependencies"]
+    if original_lock is None:
+        assert not lockfile.exists()
+    else:
+        assert lockfile.read_bytes() == original_lock
+
+
 def test_add_package_no_lock(project, working_set, dev_option, pdm):
     pdm(["add", *dev_option, "--frozen-lockfile", "-v", "requests"], obj=project, strict=True)
     group = project.pyproject.dependency_groups["dev"] if dev_option else project.pyproject.metadata["dependencies"]
