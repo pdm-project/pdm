@@ -110,6 +110,25 @@ class Marker:
 
         return type(self)(_eval(self.inner))
 
+    def evaluate_extras_and_groups(self, extras: Collection[str], groups: Collection[str]) -> Marker:
+        """Evaluate extra/dependency_groups conditions, preserving env marker conditions."""
+        env: dict[str, str | set[str]] = {
+            "extra": set(extras) if extras else "",
+            "dependency_groups": set(groups),
+        }
+
+        def _eval(marker: BaseMarker) -> BaseMarker:
+            if isinstance(marker, (MultiMarker, MarkerUnion)):
+                return type(marker).of(*(_eval(part) for part in marker.markers))
+            if marker.is_any() or marker.is_empty():
+                return marker
+            remaining = marker.without_extras().exclude("dependency_groups")
+            if remaining.is_any():
+                return AnyMarker() if marker.evaluate(env) else EmptyMarker()
+            return marker
+
+        return type(self)(_eval(self.inner))
+
 
 @overload
 def get_marker(marker: None) -> None: ...

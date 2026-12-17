@@ -463,3 +463,59 @@ def test_read_pylock_named_local_sdist_preserves_fragment(project):
         assert (prepared._unpacked_dir / "PKG-INFO").read_bytes() == metadata.read()
     assert prepared.link.url == candidate.link.url == url
     assert path.read_bytes() == content
+
+def test_read_pylock_compound_group_env_markers_sync_prod(project):
+    lockfile = {
+        "lock-version": "1.0",
+        "created-by": "pdm",
+        "packages": [
+            {
+                "name": "six",
+                "version": "1.16.0",
+                "marker": "('dev' in dependency_groups and sys_platform == 'darwin') or ('default' in dependency_groups and sys_platform == 'linux')",
+            },
+            {
+                "name": "packaging",
+                "version": "24.2",
+                "marker": "'dev' in dependency_groups or sys_platform == 'win32'",
+            },
+        ],
+    }
+
+    repository = LockedRepository(lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64"))
+
+    prod = {p.candidate.name for p in repository.evaluate_candidates(["default"])}
+    assert prod == set()
+
+    dev_names = {p.candidate.name for p in repository.evaluate_candidates(["dev"])}
+    assert dev_names == {"six", "packaging"}
+
+
+def test_read_pylock_compound_group_env_markers_export_marker(project):
+    lockfile = {
+        "lock-version": "1.0",
+        "created-by": "pdm",
+        "packages": [
+            {
+                "name": "six",
+                "version": "1.16.0",
+                "marker": "('dev' in dependency_groups and sys_platform == 'darwin') or ('default' in dependency_groups and sys_platform == 'linux')",
+            },
+            {
+                "name": "packaging",
+                "version": "24.2",
+                "marker": "'dev' in dependency_groups or sys_platform == 'win32'",
+            },
+        ],
+    }
+
+    repository = LockedRepository(lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64"))
+
+    dev = {p.candidate.name: p.candidate.req.marker for p in repository.evaluate_candidates(["dev"])}
+    assert set(dev) == {"six", "packaging"}
+    assert dev["six"] is not None
+    assert "sys_platform" in str(dev["six"]) and "dependency_groups" not in str(dev["six"])
+    assert dev["packaging"] is None
+
+    prod = list(repository.evaluate_candidates(["default"]))
+    assert prod == []

@@ -8,7 +8,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from dep_logic.markers import AnyMarker, BaseMarker
+from dep_logic.markers import AnyMarker, BaseMarker, MarkerUnion
 
 from pdm.cli.utils import normalize_name
 from pdm.exceptions import CandidateNotFound, PdmException
@@ -34,6 +34,10 @@ class Package:
     dependencies: list[str] | None = None
     summary: str = ""
     marker: BaseMarker = dataclasses.field(default_factory=AnyMarker)
+    # For PEP 751 pylock markers that mix dependency_groups/extras with env
+    # markers via OR, the split into (env, group) loses structure. Keep the
+    # original marker so evaluation can use the full expression.
+    full_marker: BaseMarker | None = None
 
 
 def _platform_markers(env_spec: EnvSpec, others: list[EnvSpec]) -> tuple[Marker, Marker] | None:
@@ -124,11 +128,18 @@ class LockedRepository(BaseRepository):
                 req_dict: dict[str, str | bool] = {}
                 if "version" in package:
                     req_dict["version"] = f"=={package['version']}"
+                full_marker: BaseMarker | None = None
                 if "marker" in package:
                     package_marker = get_marker(cast(str, package["marker"]))
                     req_marker = exclude_multi(package_marker, "extras", "dependency_groups")
                     group_marker = package_marker.inner.only("extras", "dependency_groups")
-                    if not req_marker.is_any():
+                    mentions_groups = package_marker.inner.without_extras().exclude("dependency_groups") != package_marker.inner
+                    # Preserve the original compound marker when group/extras are mixed
+                    # with environment markers (OR), because splitting loses structure.
+                    if mentions_groups and not req_marker.is_any() and isinstance(package_marker.inner, MarkerUnion):
+                        full_marker = package_marker.inner
+                        # Drop the unsafe split env marker; evaluate_candidates computes the residual.
+                    elif not req_marker.is_any():
                         req_dict["marker"] = str(req_marker)
                 if vcs := package.get("vcs"):  # pragma: no cover
                     req_dict[vcs["type"]] = vcs["url"]
@@ -168,7 +179,9 @@ class LockedRepository(BaseRepository):
                         hash_item["file"] = artifact["name"]
                     candidate.hashes.append(hash_item)
                 dependencies = package.get("tool", {}).get("pdm", {}).get("dependencies")
-                self.packages[self._identify_candidate(candidate)] = Package(candidate, dependencies, "", group_marker)
+                self.packages[self._identify_candidate(candidate)] = Package(
+                    candidate, dependencies, "", group_marker, full_marker
+                )
 
     def _read_pdm_lock(self, lockfile: Mapping[str, Any]) -> None:
         from pdm.project.lockfile import FLAG_CROSS_PLATFORM, FLAG_STATIC_URLS
@@ -302,10 +315,22 @@ class LockedRepository(BaseRepository):
             can = package.candidate
             if package.candidate.req.key in excludes:
                 continue
-            if evaluate_markers and can.req.marker and not can.req.marker.matches(self.env_spec):
-                continue
-            if not package.marker.evaluate({"extras": set(extras), "dependency_groups": set(dependency_groups)}):
-                continue
+            if package.full_marker is not None:
+                # Compound pylock marker: evaluate groups/extras structurally, then env.
+                residual = Marker(package.full_marker).evaluate_extras_and_groups(set(extras), set(dependency_groups))
+                if residual.is_empty():
+                    continue
+                if evaluate_markers and not residual.matches(self.env_spec):
+                    continue
+                can = can.copy_with(can.req)
+                new_marker = None if residual.is_any() else residual
+                can.req = dataclasses.replace(can.req, marker=new_marker)
+                package = dataclasses.replace(package, candidate=can)
+            else:
+                if evaluate_markers and can.req.marker and not can.req.marker.matches(self.env_spec):
+                    continue
+                if not package.marker.evaluate({"extras": set(extras), "dependency_groups": set(dependency_groups)}):
+                    continue
             if can.req.groups and not any(g in can.req.groups for g in groups):
                 continue
             yield package
