@@ -40,7 +40,6 @@ def test_add_package(project, working_set, dev_option, pdm):
         assert package in working_set
 
 
-
 @pytest.mark.parametrize("existing_lockfile", [False, True])
 def test_add_package_no_save(project, working_set, pdm, existing_lockfile):
     if existing_lockfile:
