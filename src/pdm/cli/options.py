@@ -184,7 +184,6 @@ def lockfile_option(
 
 @Option(
     "--frozen-lockfile",
-    "--no-lock",
     nargs=0,
     help="Don't try to create or update the lockfile. [env var: PDM_FROZEN_LOCKFILE]",
 )
@@ -194,8 +193,6 @@ def frozen_lockfile_option(
     values: str | Sequence[Any] | None,
     option_string: str | None = None,
 ) -> None:
-    if option_string == "--no-lock":
-        project.core.ui.warn("--no-lock is deprecated, use --frozen-lockfile instead.")
     project.enable_write_lockfile = False  # type: ignore[has-type]
 
 
@@ -500,29 +497,8 @@ lock_strategy_group.add_argument(
     dest="strategy_change",
     metavar="STRATEGY",
     action=split_lists(","),
-    help="Specify lock strategy (cross_platform, static_urls, direct_minimal_versions, inherit_metadata). "
+    help="Specify lock strategy (static_urls, direct_minimal_versions, inherit_metadata). "
     "Add 'no_' prefix to disable. Can be supplied multiple times or split by comma.",
-)
-lock_strategy_group.add_argument(
-    "--no-cross-platform",
-    action="append_const",
-    dest="strategy_change",
-    const="no_cross_platform",
-    help="[DEPRECATED] Only lock packages for the current platform",
-)
-lock_strategy_group.add_argument(
-    "--static-urls",
-    action="append_const",
-    dest="strategy_change",
-    help="[DEPRECATED] Store static file URLs in the lockfile",
-    const="static_urls",
-)
-lock_strategy_group.add_argument(
-    "--no-static-urls",
-    action="append_const",
-    dest="strategy_change",
-    help="[DEPRECATED] Do not store static file URLs in the lockfile",
-    const="no_static_urls",
 )
 
 config_setting_option = Option(

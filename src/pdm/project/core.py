@@ -17,8 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 import tomlkit
 from dep_logic.tags import Implementation, PlatformError
 
-from pdm._types import NotSet, NotSetType, RepositoryConfig
-from pdm.compat import CompatibleSequence, tomllib
+from pdm._types import RepositoryConfig
 from pdm.exceptions import NoPythonVersion, PdmUsageError, ProjectError
 from pdm.models.backends import DEFAULT_BACKEND, BuildBackend, get_backend_by_spec
 from pdm.models.caches import PackageCache
@@ -38,7 +37,6 @@ from pdm.utils import (
     find_project_root,
     find_python_in_path,
     get_all_installable_python_versions,
-    get_class_init_params,
     is_conda_base,
     is_conda_base_python,
     is_path_relative_to,
@@ -110,10 +108,11 @@ class Project:
 
         self.root: Path = Path(root_path or "").absolute()
         self.is_global = is_global
-        self.enable_write_lockfile = os.getenv("PDM_FROZEN_LOCKFILE", os.getenv("PDM_NO_LOCK", "0")).lower() not in (
-            "1",
-            "true",
-        )
+        frozen = os.getenv("PDM_FROZEN_LOCKFILE")
+        if frozen is None and "PDM_NO_LOCK" in os.environ:
+            self.core.ui.warn("PDM_NO_LOCK is deprecated, use PDM_FROZEN_LOCKFILE instead.")
+            frozen = os.environ["PDM_NO_LOCK"]
+        self.enable_write_lockfile = (frozen or "").lower() not in ("1", "true")
         self.init_global_project()
 
     def __repr__(self) -> str:
@@ -264,12 +263,7 @@ class Project:
     @cached_property
     def project_config(self) -> Config:
         """Read-and-writable configuration dict for project settings"""
-        config = Config(self.root / "pdm.toml", is_project=True)
-        # TODO: for backward compatibility, remove this in the future
-        if self.root.joinpath(".pdm.toml").exists():
-            legacy_config = Config(self.root / ".pdm.toml").self_data
-            config.update((k, v) for k, v in legacy_config.items() if k != "python.path")
-        return config
+        return Config(self.root / "pdm.toml", is_project=True)
 
     @property
     def name(self) -> str:
@@ -300,14 +294,6 @@ class Project:
             return os.getenv("PDM_PYTHON")
         with contextlib.suppress(FileNotFoundError):
             return self.root.joinpath(".pdm-python").read_text("utf-8").strip()
-        with (
-            contextlib.suppress(FileNotFoundError),
-            self.root.joinpath(".pdm.toml").open("rb") as fp,
-        ):
-            # TODO: remove this in the future
-            data = tomllib.load(fp)
-            if data.get("python", {}).get("path"):
-                return data["python"]["path"]
         return None
 
     @_saved_python.setter
@@ -451,7 +437,7 @@ class Project:
             all_dependencies = self._resolve_dependencies([group])
         if group not in all_dependencies:
             raise ProjectError(f"Dependency group {group} does not exist")
-        return CompatibleSequence(all_dependencies[group])
+        return all_dependencies[group]
 
     def iter_groups(self) -> Iterable[str]:
         groups = {"default"}
@@ -588,8 +574,8 @@ class Project:
         return group_deps
 
     @property
-    def all_dependencies(self) -> dict[str, Sequence[Requirement]]:
-        return {k: CompatibleSequence(v) for k, v in self._resolve_dependencies(include_referred=False).items()}
+    def all_dependencies(self) -> dict[str, list[Requirement]]:
+        return self._resolve_dependencies(include_referred=False)
 
     @property
     def default_source(self) -> RepositoryConfig:
@@ -644,18 +630,14 @@ class Project:
     def get_repository(
         self,
         cls: type[BaseRepository] | None = None,
-        ignore_compatibility: bool | NotSetType = NotSet,
+        *,
         env_spec: EnvSpec | None = None,
     ) -> BaseRepository:
         """Get the repository object"""
         if cls is None:
             cls = self.core.repository_class
         sources = self.sources or []
-        params = get_class_init_params(cls)
-        if "env_spec" in params:
-            return cls(sources, self.environment, env_spec=env_spec)
-        else:
-            return cls(sources, self.environment, ignore_compatibility=ignore_compatibility)
+        return cls(sources, self.environment, env_spec=env_spec)
 
     def get_locked_repository(self, env_spec: EnvSpec | None = None) -> LockedRepository:
         try:
@@ -677,17 +659,12 @@ class Project:
                 groups.append(group)
         return extras, groups
 
-    @property
-    def locked_repository(self) -> LockedRepository:
-        deprecation_warning("Project.locked_repository is deprecated, use Project.get_locked_repository() instead", 2)
-        return self.get_locked_repository()
-
     def get_provider(
         self,
         strategy: str = "all",
         tracked_names: Iterable[str] | None = None,
         for_install: bool = False,
-        ignore_compatibility: bool | NotSetType = NotSet,
+        *,
         direct_minimal_versions: bool = False,
         env_spec: EnvSpec | None = None,
         locked_repository: LockedRepository | None = None,
@@ -697,7 +674,7 @@ class Project:
         :param strategy: the resolve strategy
         :param tracked_names: the names of packages that needs to update
         :param for_install: if the provider is for install
-        :param ignore_compatibility: if the provider should ignore the compatibility when evaluating candidates
+        :param env_spec: the target environment for resolution
         :param direct_minimal_versions: if the provider should prefer minimal versions instead of latest
         :returns: The provider object
         """
@@ -707,14 +684,8 @@ class Project:
         from pdm.resolver.providers import get_provider
 
         if env_spec is None:
-            env_spec = (
-                self.environment.allow_all_spec if ignore_compatibility in (True, NotSet) else self.environment.spec
-            )
-        repo_params = inspect.signature(self.get_repository).parameters
-        if "env_spec" in repo_params:
-            repository = self.get_repository(env_spec=env_spec)
-        else:  # pragma: no cover
-            repository = self.get_repository(ignore_compatibility=ignore_compatibility)
+            env_spec = self.environment.allow_all_spec
+        repository = self.get_repository(env_spec=env_spec)
         if locked_repository is None:
             try:
                 locked_repository = self.get_locked_repository(env_spec)
@@ -749,14 +720,10 @@ class Project:
 
         return RichLockReporter(requirements, self.core.ui)
 
-    def write_lockfile(
-        self, toml_data: Any = None, show_message: bool = True, write: bool = True, **_kwds: Any
-    ) -> None:
+    def write_lockfile(self, toml_data: Any = None, show_message: bool = True, write: bool = True) -> None:
         """Write the lock file to disk."""
         from pdm.project.lockfile.base import LockInputsState
 
-        if _kwds:  # pragma: no cover
-            deprecation_warning("Extra arguments have been moved to `format_lockfile` function", stacklevel=2)
         if toml_data is not None:  # pragma: no cover
             deprecation_warning(
                 "Passing toml_data to write_lockfile is deprecated, please use `format_lockfile` instead", stacklevel=2
@@ -1094,12 +1061,7 @@ class Project:
         if not self.name:
             return False
         settings = self.pyproject.settings
-        if "package-type" in settings:
-            return settings["package-type"] == "library"
-        elif "distribution" in settings:
-            return cast(bool, settings["distribution"])
-        else:
-            return True
+        return cast(bool, settings.get("distribution", True))
 
     def get_setting(self, key: str) -> Any:
         """
@@ -1199,4 +1161,4 @@ class Project:
             return QuietUvSynchronizer if quiet else UvSynchronizer
         if quiet:
             return BaseSynchronizer
-        return getattr(self.core, "synchronizer_class", Synchronizer)
+        return Synchronizer

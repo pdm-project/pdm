@@ -41,13 +41,6 @@ class Command(BaseCommand):
             help="Don't include artifact hashes",
         )
         parser.add_argument(
-            "--no-markers",
-            action="store_false",
-            default=True,
-            dest="markers",
-            help="(DEPRECATED)Don't include platform markers",
-        )
-        parser.add_argument(
             "--no-extras", action="store_false", default=True, dest="extras", help="Strip extras from the requirements"
         )
         parser.add_argument(
@@ -91,10 +84,6 @@ class Command(BaseCommand):
             return
         if options.pyproject:
             options.hashes = False
-        if options.markers is False:
-            project.core.ui.warn(
-                "The --no-markers option is on, the exported requirements can only work on the current platform"
-            )
         packages: Iterable[Requirement] | Iterable[Candidate]
         if options.pyproject:
             all_deps = project._resolve_dependencies(list(selection))
@@ -108,7 +97,7 @@ class Command(BaseCommand):
             candidates = sorted(
                 (
                     entry.candidate
-                    for entry in project.get_locked_repository().evaluate_candidates(groups, not options.markers)
+                    for entry in project.get_locked_repository().evaluate_candidates(groups, evaluate_markers=False)
                 ),
                 key=lambda c: not c.req.extras,
             )
@@ -117,7 +106,7 @@ class Command(BaseCommand):
             for candidate in candidates:
                 if options.extras:
                     key = candidate.req.key or ""
-                    marker = candidate.req.marker if options.markers else None
+                    marker = candidate.req.marker
                     if candidate.req.extras:
                         extras_markers.setdefault(key, []).append(marker)
                     elif marker in extras_markers.get(key, []):
@@ -127,8 +116,6 @@ class Command(BaseCommand):
                         continue
                 elif candidate.req.extras:
                     continue
-                if not options.markers and candidate.req.marker:
-                    candidate.req.marker = None
                 packages.append(candidate)  # type: ignore[arg-type]
 
         content = FORMATS[options.format].export(project, packages, options)

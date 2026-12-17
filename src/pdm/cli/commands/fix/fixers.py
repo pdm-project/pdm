@@ -1,12 +1,9 @@
 import abc
-import re
 import shutil
 from pathlib import Path
 
-from pdm.project import Config, Project
-from pdm.project.lockfile import FLAG_CROSS_PLATFORM
+from pdm.project import Project
 from pdm.termui import Verbosity
-from pdm.utils import open_for_write_no_symlink, parse_version
 
 
 class BaseFixer(abc.ABC):
@@ -34,48 +31,6 @@ class BaseFixer(abc.ABC):
     @abc.abstractmethod
     def check(self) -> bool:
         """Check if the problem exists"""
-
-
-class ProjectConfigFixer(BaseFixer):
-    """Fix the project config"""
-
-    identifier = "project-config"
-
-    def get_message(self) -> str:
-        return (
-            "[success]python.path[/] config needs to be moved to [info].pdm-python[/] and "
-            "[info].pdm.toml[/] needs to be renamed to [info]pdm.toml[/]"
-        )
-
-    def _fix_gitignore(self) -> None:
-        gitignore = self.project.root.joinpath(".gitignore")
-        if not gitignore.exists():
-            return
-        content = gitignore.read_text("utf8")
-        if ".pdm-python" not in content:
-            content = re.sub(r"^\.pdm\.toml$", ".pdm-python", content, flags=re.MULTILINE)
-            with open_for_write_no_symlink(gitignore) as fp:
-                fp.write(content)
-
-    def fix(self) -> None:
-        old_file = self.project.root.joinpath(".pdm.toml")
-        config = Config(old_file).self_data
-        python_file = self.project.root.joinpath(".pdm-python")
-        # `exists()` follows symlinks, so a dangling link still looks absent here.
-        if not python_file.exists() and config.get("python.path"):
-            self.log("Creating .pdm-python...", verbosity=Verbosity.DETAIL)
-            with open_for_write_no_symlink(python_file) as fp:
-                fp.write(config["python.path"])
-        # Must stay ahead of the unlink below, so a refusal can't leave `.pdm.toml`
-        # behind but no longer ignored.
-        self.log("Fixing .gitignore...", verbosity=Verbosity.DETAIL)
-        self._fix_gitignore()
-        self.project.project_config  # access the project config to move the config items
-        self.log("Moving .pdm.toml to pdm.toml...", verbosity=Verbosity.DETAIL)
-        old_file.unlink()
-
-    def check(self) -> bool:
-        return self.project.root.joinpath(".pdm.toml").exists()
 
 
 class ProjectPluginFixer(BaseFixer):
@@ -106,60 +61,3 @@ class ProjectPluginFixer(BaseFixer):
             else:
                 plugin_root.unlink()
         shutil.move(self.old_plugin_dir, plugin_root)
-
-
-class PackageTypeFixer(BaseFixer):  # pragma: no cover
-    identifier = "package-type"
-
-    def get_message(self) -> str:
-        package_type = self.project.pyproject.settings["package-type"]
-        dist = str(package_type == "library").lower()
-        return (
-            rf'[success]package-type = "{package_type}"[/] has been renamed to '
-            rf"[info]distribution = {dist}[/] under \[tool.pdm] table"
-        )
-
-    def check(self) -> bool:
-        return "package-type" in self.project.pyproject.settings
-
-    def fix(self) -> None:
-        # Copy the project settings
-        self.project.pyproject.open_for_write()
-        settings = self.project.pyproject.settings.copy()
-
-        # Pop the package type and convert it to a distribution type
-        package_type = settings.pop("package-type")
-        dist = package_type == "library"
-        settings["distribution"] = dist
-
-        # Update the project settings with the new distribution type
-        self.project.pyproject._data["tool"].pop("pdm")
-        self.project.pyproject.settings.update(settings)
-
-        # Write the updated settings back to the project
-        self.project.pyproject.write(False)
-
-
-class LockStrategyFixer(BaseFixer):
-    identifier = "deprecated-cross-platform"
-
-    def get_message(self) -> str:
-        return "Lock strategy [success]`cross_platform`[/] has been deprecated in favor of lock targets."
-
-    def check(self) -> bool:
-        from pdm.project.lockfile import PDMLock
-
-        lockfile = self.project.lockfile
-        if not isinstance(lockfile, PDMLock):  # pragma: no cover
-            return False
-        lockfile_version = lockfile.file_version
-        if not lockfile_version or parse_version(lockfile_version) < parse_version("4.5.0"):
-            return False
-        return FLAG_CROSS_PLATFORM in lockfile.strategy
-
-    def fix(self) -> None:
-        strategies = self.project.lockfile.strategy - {FLAG_CROSS_PLATFORM}
-        lockfile = self.project.lockfile.open_for_write()
-        lockfile["metadata"]["strategy"] = sorted(strategies)
-        self.project.lockfile.write(False)
-        self.log("Lock strategy [success]`cross_platform` has been removed.", verbosity=Verbosity.DETAIL)

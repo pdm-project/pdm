@@ -29,10 +29,9 @@ from pdm.models.candidates import Candidate
 from pdm.models.markers import EnvSpec
 from pdm.models.repositories import LockedRepository, Package
 from pdm.project import Project
-from pdm.project.lockfile import FLAG_CROSS_PLATFORM, FLAG_INHERIT_METADATA, FLAG_STATIC_URLS
+from pdm.project.lockfile import FLAG_INHERIT_METADATA, FLAG_STATIC_URLS
 from pdm.resolver.reporters import RichLockReporter
 from pdm.termui import logger
-from pdm.utils import deprecation_warning
 
 if TYPE_CHECKING:
     from pdm.models.requirements import Requirement
@@ -55,11 +54,6 @@ def do_lock(
     hooks = hooks or HookManager(project)
     check_project_file(project)
     lock_strategy = project.lockfile.apply_strategy_change(strategy_change or [])
-    if FLAG_CROSS_PLATFORM in lock_strategy:  # pragma: no cover
-        project.core.ui.deprecated(
-            "`cross_platform` strategy is deprecated in favor of the new lock targets.\n"
-            "See docs: http://pdm-project.org/en/latest/usage/lock-targets/"
-        )
     if strategy_change and append:
         raise PdmUsageError("Not allowed to change lock strategy when --append is used.")
     locked_repo = project.get_locked_repository()
@@ -242,12 +236,10 @@ def resolve_from_lockfile(
 def resolve_candidates_from_lockfile(
     project: Project,
     requirements: Iterable[Requirement],
-    cross_platform: bool | None = None,
+    *,
     groups: Collection[str] | None = None,
     env_spec: EnvSpec | None = None,
 ) -> dict[str, Candidate]:
-    if cross_platform is not None:  # pragma: no cover
-        deprecation_warning("cross_platform argument is deprecated", stacklevel=2)
     packages = resolve_from_lockfile(project, requirements, groups, env_spec)
     return {p.candidate.identify(): p.candidate for p in packages}
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 import os
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -25,22 +24,13 @@ class RLResolver(Resolver):
         super().__post_init__()
         if self.locked_repository is None:
             self.locked_repository = self.project.get_locked_repository()
-        supports_env_spec = "env_spec" in inspect.signature(self.project.get_provider).parameters
-        if supports_env_spec:
-            provider = self.project.get_provider(
-                self.update_strategy,
-                self.tracked_names,
-                direct_minimal_versions=FLAG_DIRECT_MINIMAL_VERSIONS in self.strategies,
-                env_spec=self.target,
-                locked_repository=self.locked_repository,
-            )
-        else:  # pragma: no cover
-            provider = self.project.get_provider(
-                self.update_strategy,
-                self.tracked_names,
-                direct_minimal_versions=FLAG_DIRECT_MINIMAL_VERSIONS in self.strategies,
-                ignore_compatibility=self.target.is_allow_all(),
-            )
+        provider = self.project.get_provider(
+            self.update_strategy,
+            self.tracked_names,
+            direct_minimal_versions=FLAG_DIRECT_MINIMAL_VERSIONS in self.strategies,
+            env_spec=self.target,
+            locked_repository=self.locked_repository,
+        )
         if isinstance(self.reporter, LockReporter):
             provider.repository.reporter = self.reporter
         self.provider = provider
@@ -78,8 +68,7 @@ class RLResolver(Resolver):
     def _do_resolve(self) -> dict[str, Candidate]:
         from resolvelib import Resolver as _Resolver
 
-        resolver_class = cast("type[_Resolver]", getattr(self.project.core, "resolver_class", _Resolver))
-        resolver = resolver_class(self.provider, self.reporter)
+        resolver = _Resolver(self.provider, self.reporter)
         provider = self.provider
         repository = self.provider.repository
         target = self.target

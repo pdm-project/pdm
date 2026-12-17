@@ -450,8 +450,7 @@ def test_lock_targets_variants_and_deduplication(project):
     assert targets[2].requires_python == project.environment.allow_all_spec.requires_python
 
 
-@pytest.mark.parametrize("args", [("-S", "static_urls"), ("--static-urls",)])
-def test_lock_refresh(pdm, project, repository, args, core, mocker):
+def test_lock_refresh(pdm, project, repository, core, mocker):
     project.add_dependencies(["requests"])
     result = pdm(["lock"], obj=project)
     assert result.exit_code == 0
@@ -484,7 +483,7 @@ def test_lock_refresh(pdm, project, repository, args, core, mocker):
         {"file": "requests-2.19.1-py3-none-any.whl", "hash": "sha256:abcdef123456"},
     ]
     assert project.is_lockfile_hash_match()
-    result = pdm(["lock", "--refresh", *args, "-v"], obj=project)
+    result = pdm(["lock", "--refresh", "-S", "static_urls", "-v"], obj=project)
     assert result.exit_code == 0
     package = next(p for p in project.lockfile["package"] if p["name"] == "requests")
     assert package["files"] == [{"url": url, "hash": hash} for url, hash in sorted(url_hashes.items())]
@@ -1061,16 +1060,32 @@ def test_parse_lock_strategy_group_options(core):
     core.init_parser()
     parser = core.parser
 
-    ns = parser.parse_args(["lock", "-S", "no_cross_platform"])
-    assert ns.strategy_change == ["no_cross_platform"]
-    ns = parser.parse_args(["lock", "-S", "no_cross_platform", "--static-urls"])
-    assert ns.strategy_change == ["no_cross_platform", "static_urls"]
-    ns = parser.parse_args(["lock", "-S", "no_cross_platform,direct_minimal_versions"])
-    assert ns.strategy_change == ["no_cross_platform", "direct_minimal_versions"]
+    ns = parser.parse_args(["lock", "-S", "no_static_urls"])
+    assert ns.strategy_change == ["no_static_urls"]
+    ns = parser.parse_args(["lock", "-S", "no_static_urls", "-S", "static_urls"])
+    assert ns.strategy_change == ["no_static_urls", "static_urls"]
+    ns = parser.parse_args(["lock", "-S", "no_static_urls,direct_minimal_versions"])
+    assert ns.strategy_change == ["no_static_urls", "direct_minimal_versions"]
+
+
+@pytest.mark.parametrize(
+    "metadata, cross_platform",
+    [
+        ({"lock_version": "4.0"}, True),
+        ({"cross_platform": False}, False),
+        ({"strategy": ["cross_platform", "static_urls"]}, True),
+        ({"strategy": []}, False),
+    ],
+)
+def test_legacy_lock_targets(project, metadata, cross_platform):
+    project.lockfile.set_data({"metadata": metadata})
+    repository = project.get_locked_repository()
+    assert repository.targets == [project.environment.allow_all_spec if cross_platform else project.environment.spec]
+    assert "cross_platform" not in project.lockfile.apply_strategy_change([])
 
 
 def test_apply_lock_strategy_changes(project):
-    assert project.lockfile.apply_strategy_change(["no_cross_platform", "static_urls"]) == {
+    assert project.lockfile.apply_strategy_change(["static_urls"]) == {
         "inherit_metadata",
         "static_urls",
     }
@@ -1078,7 +1093,7 @@ def test_apply_lock_strategy_changes(project):
     assert project.lockfile.apply_strategy_change(["no_inherit_metadata"]) == set()
 
 
-@pytest.mark.parametrize("strategy", [["abc"], ["no_abc", "static_urls"]])
+@pytest.mark.parametrize("strategy", [["abc"], ["no_abc", "static_urls"], ["cross_platform"], ["no_cross_platform"]])
 def test_apply_lock_strategy_changes_invalid(project, strategy):
     with pytest.raises(PdmUsageError):
         project.lockfile.apply_strategy_change(strategy)
@@ -1313,7 +1328,7 @@ def test_lock_all_with_excluded_groups(project, pdm, args):
     [
         ("--append",),
         ("--python", "<3.6"),
-        ("-S", "cross_platform", "--append", "--python", "3.10"),
+        ("-S", "static_urls", "--append", "--python", "3.10"),
         ("--platform", "linux", "--refresh"),
     ],
 )

@@ -578,7 +578,7 @@ def test_invoke_pdm_adding_configured_args(project, pdm, mocker):
     project.pyproject.settings["options"] = {
         "install": ["--no-self", "--no-editable"],
         "add": ["--no-isolation"],
-        "lock": ["--no-cross-platform"],
+        "lock": ["--platform=linux"],
     }
     project.pyproject.write()
     parser = mocker.patch("argparse.ArgumentParser.parse_args")
@@ -587,9 +587,9 @@ def test_invoke_pdm_adding_configured_args(project, pdm, mocker):
     pdm(["install", "--check"], obj=project)
     parser.assert_called_with(["install", "--no-self", "--no-editable", "--check"])
     pdm(["lock", "--lockfile", "pdm.2.lock"], obj=project)
-    parser.assert_called_with(["lock", "--no-cross-platform", "--lockfile", "pdm.2.lock"])
+    parser.assert_called_with(["lock", "--platform=linux", "--lockfile", "pdm.2.lock"])
     pdm(["-c", "/dev/null", "lock"], obj=project)
-    parser.assert_called_with(["-c", "/dev/null", "lock", "--no-cross-platform"])
+    parser.assert_called_with(["-c", "/dev/null", "lock", "--platform=linux"])
     pdm(["--verbose", "add", "requests"], obj=project)
     parser.assert_called_with(["--verbose", "add", "--no-isolation", "requests"])
 

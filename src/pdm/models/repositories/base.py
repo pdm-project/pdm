@@ -9,13 +9,12 @@ from functools import wraps
 from typing import TYPE_CHECKING, NamedTuple, TypeVar, cast
 
 from pdm import termui
-from pdm._types import NotSet, NotSetType
 from pdm.exceptions import CandidateInfoNotFound, PackageWarning
 from pdm.models.candidates import Candidate
 from pdm.models.markers import EnvSpec
 from pdm.models.requirements import Requirement, parse_line
 from pdm.models.specifiers import PySpecSet
-from pdm.utils import deprecation_warning, filtered_sources, normalize_name
+from pdm.utils import filtered_sources, normalize_name
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -55,14 +54,12 @@ class BaseRepository:
         self,
         sources: list[RepositoryConfig],
         environment: BaseEnvironment,
-        ignore_compatibility: bool | NotSetType = NotSet,
+        *,
         env_spec: EnvSpec | None = None,
     ) -> None:
         """
         :param sources: a list of sources to download packages from.
         :param environment: the bound environment instance.
-        :param ignore_compatibility: (DEPRECATED)if True, don't evaluate candidate against
-            the current environment.
         :param env_spec: the environment specifier to filter the candidates.
         """
         from pdm.resolver.reporters import LockReporter
@@ -72,20 +69,7 @@ class BaseRepository:
         self._candidate_info_cache = environment.project.make_candidate_info_cache()
         self._hash_cache = environment.project.make_hash_cache()
         self.has_warnings = False
-        if ignore_compatibility is not NotSet:  # pragma: no cover
-            deprecation_warning(
-                "The ignore_compatibility argument is deprecated and will be removed in the future. "
-                "Pass in env_set instead. This repository doesn't support lock targets.",
-                stacklevel=2,
-            )
-        else:
-            ignore_compatibility = True
-        if env_spec is None:  # pragma: no cover
-            if ignore_compatibility:
-                env_spec = environment.allow_all_spec
-            else:
-                env_spec = environment.spec
-        self.env_spec = env_spec
+        self.env_spec = environment.allow_all_spec if env_spec is None else env_spec
         self.reporter = LockReporter()
 
     def get_filtered_sources(self, req: Requirement) -> list[RepositoryConfig]:

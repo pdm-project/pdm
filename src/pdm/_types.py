@@ -130,13 +130,6 @@ if TYPE_CHECKING:
         file: str
 
 
-class NotSetType:
-    pass
-
-
-NotSet = NotSetType()
-
-
 @dc.dataclass(frozen=True)
 class HiddenText:
     secret: str
