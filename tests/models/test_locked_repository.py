@@ -666,11 +666,16 @@ def test_read_pylock_compound_group_marker_empty_residual(project):
         ],
     }
 
-    repository = LockedRepository(lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64"))
+    repository = LockedRepository(
+        lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64")
+    )
     # group not selected -> residual becomes <empty> (hits continue)
     assert [p.candidate.name for p in repository.evaluate_candidates(["default"])] == ["plain"]
     # selected group matches env
-    dev = {p.candidate.name: str(p.candidate.req.marker) if p.candidate.req.marker else None for p in repository.evaluate_candidates(["dev"])}
+    dev = {
+        p.candidate.name: str(p.candidate.req.marker) if p.candidate.req.marker else None
+        for p in repository.evaluate_candidates(["dev"])
+    }
     assert dev["only-dev"] == 'sys_platform == "darwin"'
     assert dev["plain"] == 'sys_platform == "darwin"'
 
@@ -688,12 +693,13 @@ def test_read_pylock_and_only_group_marker_not_treated_as_compound(project):
         ],
     }
 
-    repository = LockedRepository(lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64"))
+    repository = LockedRepository(
+        lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64")
+    )
     pkg = next(iter(repository.packages.values()))
     assert pkg.full_marker is None
     assert [p.candidate.name for p in repository.evaluate_candidates(["dev"])] == ["six"]
     assert [p.candidate.name for p in repository.evaluate_candidates(["default"])] == []
-
 
 
 def test_read_pylock_plain_env_marker_still_works(project):
@@ -714,7 +720,9 @@ def test_read_pylock_plain_env_marker_still_works(project):
         ],
     }
 
-    repository = LockedRepository(lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64"))
+    repository = LockedRepository(
+        lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64")
+    )
     assert [p.candidate.name for p in repository.evaluate_candidates(["default"])] == ["mac-only"]
 
 
@@ -731,7 +739,9 @@ def test_read_pylock_compound_group_marker_env_mismatch(project):
         ],
     }
 
-    repository = LockedRepository(lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64"))
+    repository = LockedRepository(
+        lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64")
+    )
     # dev selected but residual env marker is win32 -> no match on macos
     assert list(repository.evaluate_candidates(["dev"])) == []
     assert list(repository.evaluate_candidates(["default"])) == []
@@ -750,7 +760,9 @@ def test_read_pylock_group_only_union_marker_not_compound(project):
         ],
     }
 
-    repository = LockedRepository(lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64"))
+    repository = LockedRepository(
+        lockfile, [], project.environment, env_spec=EnvSpec.from_spec(">=3.10", "macos_arm64")
+    )
     pkg = next(iter(repository.packages.values()))
     # no env marker component => no lossy split, normal path
     assert pkg.full_marker is None
