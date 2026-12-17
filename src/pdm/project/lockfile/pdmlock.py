@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 import tomlkit
 
 from pdm.project.lockfile.base import (
-    FLAG_CROSS_PLATFORM,
     FLAG_DIRECT_MINIMAL_VERSIONS,
     FLAG_INHERIT_METADATA,
     FLAG_STATIC_URLS,
@@ -22,9 +21,7 @@ if TYPE_CHECKING:
 
 
 class PDMLock(Lockfile):
-    SUPPORTED_FLAGS = frozenset(
-        (FLAG_STATIC_URLS, FLAG_CROSS_PLATFORM, FLAG_DIRECT_MINIMAL_VERSIONS, FLAG_INHERIT_METADATA)
-    )
+    SUPPORTED_FLAGS = frozenset((FLAG_STATIC_URLS, FLAG_DIRECT_MINIMAL_VERSIONS, FLAG_INHERIT_METADATA))
     spec_version = parse_version("4.6.0")
 
     @property
@@ -50,10 +47,7 @@ class PDMLock(Lockfile):
         metadata = self._data.get("metadata", {})
         if not metadata:
             return self.default_strategies.copy()
-        result: set[str] = set(metadata.get("strategy", {FLAG_CROSS_PLATFORM}))
-        # Compatibility with old lockfiles
-        if not metadata.get(FLAG_CROSS_PLATFORM, True):
-            result.discard(FLAG_CROSS_PLATFORM)
+        result: set[str] = set(metadata.get("strategy", []))
         if metadata.get(FLAG_STATIC_URLS, False):
             result.add(FLAG_STATIC_URLS)
         return result & self.SUPPORTED_FLAGS
@@ -138,7 +132,6 @@ class PDMLock(Lockfile):
         if project.lock_inputs_enabled():
             metadata["lock_inputs"] = project.lock_inputs()
         metadata.pop(FLAG_STATIC_URLS, None)
-        metadata.pop(FLAG_CROSS_PLATFORM, None)
         doc.add("metadata", metadata)
         doc.add("package", packages)
         self.set_data(doc)

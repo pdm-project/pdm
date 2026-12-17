@@ -9,7 +9,6 @@ import contextlib
 import errno
 import functools
 import importlib.metadata
-import inspect
 import json
 import os
 import re
@@ -596,18 +595,6 @@ def get_all_installable_python_versions(build_dir: bool = False) -> list[PythonV
     arch = "x86" if THIS_ARCH == "32" else THIS_ARCH
     matches = [v for v, u in PYTHON_VERSIONS.items() if any(k[:2] == (THIS_PLATFORM, arch) for k in u)]
     return matches
-
-
-def get_class_init_params(klass: type) -> set[str]:
-    arguments: set[str] = set()
-    for cls in klass.__mro__:
-        if "__init__" not in cls.__dict__:
-            continue
-        params = inspect.signature(cls).parameters
-        arguments.update({k for k, v in params.items() if v.kind not in (v.VAR_POSITIONAL, v.VAR_KEYWORD)})
-        if not any(p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) for p in params.values()):
-            break
-    return arguments
 
 
 def get_requirement_from_override(name: str, value: str) -> str:

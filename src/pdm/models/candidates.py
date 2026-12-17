@@ -108,7 +108,6 @@ def _find_best_match_link(finder: PackageFinder, req: Requirement, files: list[F
     if not links:
         best = finder.find_best_match(req.as_line(), hashes=hashes).best
     else:
-        # this branch won't be executed twice if ignore_compatibility is True
         evaluator = finder.build_evaluator(req.name)
         packages = finder._evaluate_links(links, evaluator)
         best = max(packages, key=finder._sort_key, default=None)

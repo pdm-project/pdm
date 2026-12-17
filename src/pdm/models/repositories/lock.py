@@ -177,8 +177,10 @@ class LockedRepository(BaseRepository):
         static_urls = FLAG_STATIC_URLS in self.environment.project.lockfile.strategy
         self.targets = [EnvSpec.from_spec(**t) for t in lockfile.get("metadata", {}).get("targets", [])]
         if not self.targets and lockfile:  # pragma: no cover
-            # XXX: for reading old lockfiles, to be removed in the future
-            if FLAG_CROSS_PLATFORM in self.environment.project.lockfile.strategy:
+            # Before lock targets, cross-platform resolution was enabled by default.
+            metadata = lockfile.get("metadata", {})
+            flags = metadata.get("strategy", [FLAG_CROSS_PLATFORM])
+            if FLAG_CROSS_PLATFORM in flags and metadata.get(FLAG_CROSS_PLATFORM, True):
                 self.targets.append(self.environment.allow_all_spec)
             else:
                 self.targets.append(self.environment.spec)
@@ -200,7 +202,7 @@ class LockedRepository(BaseRepository):
                 can.hashes = package.get("files", [])
                 if not static_urls and any("url" in f for f in can.hashes):
                     raise PdmException(
-                        "Static URLs are not allowed in lockfile unless enabled by `pdm lock --static-urls`."
+                        "Static URLs are not allowed in lockfile unless enabled by `pdm lock -S static_urls`."
                     )
                 can_id = self._identify_candidate(can)
                 can.requires_python = package.get("requires_python", "")

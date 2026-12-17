@@ -22,7 +22,7 @@ from pdm.cli.options import skip_option, venv_option
 from pdm.cli.utils import check_project_file
 from pdm.exceptions import PdmUsageError
 from pdm.signals import pdm_signals
-from pdm.utils import deprecation_warning, expand_env_vars, is_path_relative_to
+from pdm.utils import expand_env_vars, is_path_relative_to
 
 if TYPE_CHECKING:
     from types import FrameType
@@ -585,11 +585,7 @@ class Command(BaseCommand):
         )
 
     def get_runner(self, project: Project, hooks: HookManager, options: argparse.Namespace) -> TaskRunner:
-        if (runner_cls := getattr(self, "runner_cls", None)) is not None:  # pragma: no cover
-            deprecation_warning("runner_cls attribute is deprecated, use get_runner method instead.")
-            runner = cast("type[TaskRunner]", runner_cls)(project, hooks)
-        else:
-            runner = TaskRunner(project, hooks)
+        runner = TaskRunner(project, hooks)
         runner.recreate_env = options.recreate
         run_options: TaskOptions = {}
         if options.site_packages:

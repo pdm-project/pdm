@@ -28,6 +28,22 @@ def test_project_no_init_error(project_no_init, pdm):
         assert "The pyproject.toml has not been initialized yet" in result.stderr
 
 
+@pytest.mark.parametrize(
+    "command, option",
+    [
+        ("install", "--no-lock"),
+        ("export", "--no-markers"),
+        ("lock", "--no-cross-platform"),
+        ("lock", "--static-urls"),
+        ("lock", "--no-static-urls"),
+    ],
+)
+def test_removed_options(pdm, project, command, option):
+    result = pdm([command, option], obj=project)
+    assert result.exit_code == 2
+    assert option in result.stderr
+
+
 def test_help_option(pdm):
     result = pdm(["--help"])
     assert "usage: pdm [-h]" in result.output.lower()
@@ -373,11 +389,6 @@ def test_export_with_platform_markers(pdm, project):
     result_lines = result.output.splitlines()
     assert 'urllib3==1.22; sys_platform == "fake"' in result_lines
     assert 'idna==2.7; python_version >= "3.7"' in result_lines
-
-    result = pdm(["export", "--no-hashes", "--no-markers"], obj=project, strict=True)
-    result_lines = result.output.splitlines()
-    assert not any(line.startswith("urllib3") for line in result_lines)
-    assert "idna==2.7" in result_lines
 
 
 @pytest.mark.usefixtures("repository", "vcs")

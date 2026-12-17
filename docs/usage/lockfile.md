@@ -206,38 +206,20 @@ However, dependency resolution step will still be performed if needed.
 
 ## Lock strategies
 
-Currently, we support three flags to control the locking behavior: `cross_platform`, `static_urls` and `direct_minimal_versions`, with the meanings as follows.
-You can pass one or more flags to `pdm lock` by `--strategy/-S` option, either by giving a comma-separated list or by passing the option multiple times.
-Both of these commands function in the same way:
+The native lock file supports three strategy flags, `static_urls`, `direct_minimal_versions` and `inherit_metadata`.
+To restrict resolution to specific platforms or Python versions, use [lock targets](./lock-targets.md).
+
+Use `--strategy` (or `-S`) with a comma-separated list or repeat the option. These commands are equivalent.
 
 ```bash
-pdm lock -S cross_platform,static_urls
-pdm lock -S cross_platform -S static_urls
+pdm lock -S inherit_metadata,static_urls
+pdm lock -S inherit_metadata -S static_urls
 ```
 
-The flags will be encoded in the lockfile and get read when you run `pdm lock` next time. But you can disable flags by prefixing the flag name with `no_`:
+PDM remembers these flags in the lock file. To disable a flag, prefix its name with `no_`.
 
 ```bash
-pdm lock -S no_cross_platform
-```
-
-This command makes the lockfile not cross-platform.
-
-### Cross platform
-
-!!! tip
-    Added in 2.6.0.
-
-!!! warning "Deprecated in 2.17.0"
-    See [Lock for specific platforms or Python versions](./lock-targets.md) for the new behavior.
-
-By default, the generated lockfile is **cross-platform**, which means the current platform isn't taken into account when resolving the dependencies. The result lockfile will contain wheels and dependencies for all possible platforms and Python versions.
-However, sometimes this will result in a wrong lockfile when a release doesn't contain all wheels.
-To avoid this, you can tell PDM to create a lockfile that works for **this platform** only, trimming the wheels not relevant to the current platform.
-This can be done by passing the `--strategy no_cross_platform` option to `pdm lock`:
-
-```bash
-pdm lock --strategy no_cross_platform
+pdm lock -S no_static_urls
 ```
 
 ### Static URLs

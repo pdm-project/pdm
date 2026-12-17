@@ -195,14 +195,14 @@ def test_install_frozen_lockfile(project, pdm, working_set):
     assert "requests" in working_set
 
 
-def test_install_no_lock_deprecated(project, pdm, working_set):
-    project.add_dependencies(["requests"], "default")
-    result = pdm(["install", "--no-lock"], obj=project)
-    assert result.exit_code == 0
-    assert not project.lockfile.exists()
-    assert "urllib3" in working_set
-    assert "requests" in working_set
-    assert "WARNING: --no-lock is deprecated" in result.stderr
+def test_no_lock_env_deprecated(core, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("PDM_FROZEN_LOCKFILE", raising=False)
+    monkeypatch.setenv("PDM_NO_LOCK", "1")
+    assert not core.create_project(tmp_path).enable_write_lockfile
+    assert "PDM_NO_LOCK is deprecated" in capsys.readouterr().err
+    monkeypatch.setenv("PDM_FROZEN_LOCKFILE", "0")
+    assert core.create_project(tmp_path).enable_write_lockfile
+    assert "PDM_NO_LOCK" not in capsys.readouterr().err
 
 
 def test_install_check(pdm, project, repository):
@@ -343,13 +343,6 @@ def test_install_requirement_with_extras(project, pdm, working_set):
     pdm(["lock", "-Gsocks"], obj=project, strict=True)
     pdm(["sync", "-Gsocks"], obj=project, strict=True)
     assert "pysocks" in working_set
-
-
-def test_fix_package_type_and_update(fixture_project, pdm, working_set):
-    project = fixture_project("test-package-type-fixer")
-    pdm(["fix", "package-type"], obj=project, strict=True)
-    pdm(["update"], obj=project, strict=True)
-    assert "test-package-type-fixer" not in working_set
 
 
 exclusion_cases = [

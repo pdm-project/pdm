@@ -20,7 +20,6 @@ from pdm.models.specifiers import PySpecSet
 from pdm.resolver.python import PythonCandidate, PythonRequirement, find_python_matches, is_python_satisfied_by
 from pdm.termui import logger
 from pdm.utils import (
-    deprecation_warning,
     get_requirement_from_override,
     normalize_name,
     parse_version,
@@ -61,20 +60,10 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
     def __init__(
         self,
         repository: BaseRepository,
-        allow_prereleases: bool | None = None,
-        overrides: dict[str, str] | None = None,
-        direct_minimal_versions: bool = False,
         *,
+        direct_minimal_versions: bool = False,
         locked_repository: LockedRepository | None = None,
     ) -> None:
-        if overrides is not None:  # pragma: no cover
-            deprecation_warning(
-                "The `overrides` argument is deprecated and will be removed in the future.", stacklevel=2
-            )
-        if allow_prereleases is not None:  # pragma: no cover
-            deprecation_warning(
-                "The `allow_prereleases` argument is deprecated and will be removed in the future.", stacklevel=2
-            )
         project = repository.environment.project
         self.repository = repository
         self.allow_prereleases = project.pyproject.allow_prereleases  # Root allow_prereleases value
@@ -439,17 +428,13 @@ class ReusePinProvider(BaseProvider):
     def __init__(
         self,
         repository: BaseRepository,
-        allow_prereleases: bool | None = None,
-        overrides: dict[str, str] | None = None,
-        direct_minimal_versions: bool = False,
         *,
+        direct_minimal_versions: bool = False,
         locked_repository: LockedRepository | None = None,
         tracked_names: Iterable[str],
     ) -> None:
         super().__init__(
             repository=repository,
-            allow_prereleases=allow_prereleases,
-            overrides=overrides,
             direct_minimal_versions=direct_minimal_versions,
             locked_repository=locked_repository,
         )
@@ -460,12 +445,6 @@ class ReusePinProvider(BaseProvider):
         if bare_name in self.tracked_names or identifier not in self.locked_candidates:
             return []
         return sorted(self.locked_candidates[identifier], key=lambda c: c.version or "", reverse=True)
-
-    def get_reuse_candidate(self, identifier: str, requirement: Requirement | None) -> Candidate | None:
-        deprecation_warning(
-            "The get_reuse_candidate method is deprecated, use iter_reuse_candidates instead.", stacklevel=2
-        )
-        return next(iter(self.iter_reuse_candidates(identifier, requirement)), None)
 
     def find_matches(
         self,
