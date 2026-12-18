@@ -376,3 +376,10 @@ def test_update_dependency_group_with_include(project, pdm):
     project.pyproject.dependency_groups.update({"tz": ["pytz"], "web": make_array([{"include-group": "tz"}])})
     project.pyproject.write()
     pdm(["update", "-u"], obj=project, strict=True)
+
+
+@pytest.mark.usefixtures("working_set")
+@pytest.mark.parametrize("group", ["My_Group", "my.group", "MY-GROUP", "My__Group"])
+def test_update_with_package_and_non_normalized_group(project, pdm, group):
+    pdm(["add", "-G", group, "requests"], obj=project, strict=True)
+    pdm(["update", "requests", "-G", group], obj=project, strict=True)
