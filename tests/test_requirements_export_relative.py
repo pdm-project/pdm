@@ -93,3 +93,30 @@ def test_export_editable_local_subdirectory_as_relative(project):
     assert "file://" not in result
     assert "#egg=" not in result
     assert "#subdirectory=" not in result
+
+
+def test_export_editable_local_subdirectory_with_whitespace_quotes_path(project):
+    """Paths containing whitespace must be quoted so pip parses the full path+extras token."""
+    parent = project.root / "packages" / "mono repo"
+    package = parent / "pkg-core"
+    package.mkdir(parents=True)
+    package.joinpath("pyproject.toml").write_text(
+        '[project]\nname = "pkg-core"\nversion = "0.1.0"\n',
+        encoding="utf-8",
+    )
+
+    with cd(project.root):
+        req = parse_requirement(
+            f'pkg-core[cli] @ {parent.as_uri()}#subdirectory=pkg-core ; python_version >= "3.10"',
+            True,
+        )
+        req.relocate(project.backend)
+
+    options = Namespace(expandvars=False, hashes=False, editable_self=False)
+    options.self = False
+    result = requirements.export(project, [req], options)
+
+    assert "-e './packages/mono repo/pkg-core[cli]' ; python_version >= \"3.10\"" in result.splitlines()
+    assert "file://" not in result
+    assert "#egg=" not in result
+    assert "#subdirectory=" not in result
