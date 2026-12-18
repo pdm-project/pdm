@@ -42,6 +42,29 @@ def exclude_multi(marker: Marker, *names: str) -> Marker:
     return type(marker)(inner)
 
 
+def evaluate_marker_groups(
+    marker: BaseMarker,
+    extras: Collection[str],
+    dependency_groups: Collection[str],
+) -> BaseMarker:
+    """Partially evaluate ``extras`` and ``dependency_groups`` while preserving other marker conditions."""
+    env: dict[str, str | set[str]] = {
+        "extras": set(extras),
+        "dependency_groups": set(dependency_groups),
+    }
+
+    def _eval(part: BaseMarker) -> BaseMarker:
+        if isinstance(part, (MultiMarker, MarkerUnion)):
+            return type(part).of(*(_eval(sub) for sub in part.markers))
+        if part.is_any() or part.is_empty():
+            return part
+        if isinstance(part, MarkerExpression) and part.name in ("extras", "dependency_groups"):
+            return AnyMarker() if part.evaluate(env) else EmptyMarker()
+        return part
+
+    return _eval(marker)
+
+
 @dataclass(frozen=True, unsafe_hash=True, repr=False)
 class Marker:
     inner: BaseMarker

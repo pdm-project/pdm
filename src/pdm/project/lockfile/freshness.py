@@ -4,13 +4,14 @@ import dataclasses
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date, datetime, time
 from typing import TYPE_CHECKING, Any
 
 from dep_logic.markers import AnyMarker, BaseMarker, MarkerUnion
 
 from pdm.exceptions import PdmException, RequirementError
+from pdm.models.markers import evaluate_marker_groups
 from pdm.models.requirements import (
     ALLOW_ANY,
     FileRequirement,
@@ -250,9 +251,16 @@ def _requirement_marker(requirement: Requirement) -> BaseMarker:
     return requirement.marker.inner if requirement.marker is not None else AnyMarker()
 
 
-def _package_marker(package: Package) -> BaseMarker:
+def _package_marker(
+    package: Package,
+    extras: Collection[str] = (),
+    dependency_groups: Collection[str] = (),
+) -> BaseMarker:
     marker = package.candidate.req.marker
-    return marker.inner if marker is not None else AnyMarker()
+    base = marker.inner if marker is not None else AnyMarker()
+    if isinstance(package.marker, BaseMarker) and not package.marker.is_any():
+        base = base & evaluate_marker_groups(package.marker, extras, dependency_groups)
+    return base
 
 
 def _applicable_regions(requirement: Requirement, repository: LockedRepository) -> list[BaseMarker] | None:
@@ -270,7 +278,8 @@ def _applicable_regions(requirement: Requirement, repository: LockedRepository) 
 def _package_matches_requirement_context(
     package: Package,
     requirement: Requirement,
-    project: Project,
+    extras: Collection[str],
+    dependency_groups: Collection[str],
     group: str,
 ) -> bool:
     candidate = package.candidate
@@ -278,8 +287,7 @@ def _package_matches_requirement_context(
         return False
     if candidate.req.groups and group not in candidate.req.groups:
         return False
-    extras, dependency_groups = project.split_extras_groups([group])
-    return package.marker.evaluate({"extras": set(extras), "dependency_groups": set(dependency_groups)})
+    return not evaluate_marker_groups(package.marker, extras, dependency_groups).is_empty()
 
 
 def _context_packages(
@@ -289,18 +297,24 @@ def _context_packages(
     repository: LockedRepository,
     regions: Sequence[BaseMarker],
 ) -> list[Package]:
+    extras, dependency_groups = project.split_extras_groups([group])
     return [
         package
         for package in repository.packages.values()
-        if _package_matches_requirement_context(package, requirement, project, group)
-        and any(not (region & _package_marker(package)).is_empty() for region in regions)
+        if _package_matches_requirement_context(package, requirement, extras, dependency_groups, group)
+        and any(not (region & _package_marker(package, extras, dependency_groups)).is_empty() for region in regions)
     ]
 
 
-def _packages_cover_regions(packages: Sequence[Package], regions: Sequence[BaseMarker]) -> bool:
+def _packages_cover_regions(
+    packages: Sequence[Package],
+    regions: Sequence[BaseMarker],
+    extras: Collection[str] = (),
+    dependency_groups: Collection[str] = (),
+) -> bool:
     if not packages:
         return False
-    coverage = MarkerUnion.of(*(_package_marker(package) for package in packages))
+    coverage = MarkerUnion.of(*(_package_marker(package, extras, dependency_groups) for package in packages))
     return all((region & coverage) == region for region in regions)
 
 
@@ -345,7 +359,8 @@ def _requirement_matches(
         ]
     else:  # pragma: no cover
         return False
-    return _packages_cover_regions(packages, regions)
+    extras, dependency_groups = project.split_extras_groups([group])
+    return _packages_cover_regions(packages, regions, extras, dependency_groups)
 
 
 def _project_specifiers_match(

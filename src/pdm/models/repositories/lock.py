@@ -8,12 +8,12 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from dep_logic.markers import AnyMarker, BaseMarker
+from dep_logic.markers import AnyMarker, BaseMarker, MarkerUnion, parse_marker
 
 from pdm.cli.utils import normalize_name
 from pdm.exceptions import CandidateNotFound, PdmException
 from pdm.models.candidates import Candidate
-from pdm.models.markers import EnvSpec, Marker, exclude_multi, get_marker
+from pdm.models.markers import EnvSpec, Marker, evaluate_marker_groups, exclude_multi, get_marker
 from pdm.models.repositories.base import BaseRepository, CandidateMetadata
 from pdm.models.requirements import FileRequirement, Requirement, parse_line
 from pdm.utils import cd, url_to_path, url_without_fragments
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
     from pdm._types import FileHash, RepositoryConfig
     from pdm.environments import BaseEnvironment
+    from pdm.project import Project
 
     CandidateKey = tuple[str, str | None, str | None, bool]
 
@@ -60,8 +61,29 @@ def _restrict_marker(entry: Package, marker: Marker, excluded: list[EnvSpec]) ->
     old_marker = entry.candidate.req.marker
     if old_marker is not None and not any(old_marker.matches(target) for target in excluded):
         return
+    if old_marker is None and isinstance(entry.marker, BaseMarker) and not entry.marker.is_any():
+        env_marker = exclude_multi(Marker(entry.marker), "extras", "dependency_groups")
+        if not env_marker.is_any() and not any(env_marker.matches(target) for target in excluded):
+            return
     new_marker = marker if old_marker is None else old_marker & marker
     entry.candidate.req = dataclasses.replace(entry.candidate.req, marker=new_marker)
+
+
+def _full_package_marker(package: Package, project: Project) -> BaseMarker:
+    """Combine a package's selection/group marker with its requirement marker."""
+    selection_markers: list[BaseMarker] = []
+    if isinstance(package.marker, BaseMarker) and not package.marker.is_any():
+        selection_markers.append(package.marker)
+    if package.candidate.req.groups:
+        extras, dependency_groups = project.split_extras_groups(list(package.candidate.req.groups))
+        for item in extras:
+            selection_markers.append(parse_marker(f"'{normalize_name(item)}' in extras"))
+        for item in dependency_groups:
+            selection_markers.append(parse_marker(f"'{normalize_name(item)}' in dependency_groups"))
+    marker = MarkerUnion.of(*selection_markers) if selection_markers else AnyMarker()
+    if package.candidate.req.marker is not None:
+        marker = package.candidate.req.marker.inner & marker
+    return marker
 
 
 class LockedRepository(BaseRepository):
@@ -92,13 +114,16 @@ class LockedRepository(BaseRepository):
     def candidates(self) -> dict[str, Candidate]:
         """Return a dict of candidates for the current environment."""
         result: dict[str, Candidate] = {}
-        for candidates in self.all_candidates.values():
-            for can in candidates:
-                if can.req.marker:
-                    marker = exclude_multi(can.req.marker, "extras", "dependency_groups")
-                    if not marker.matches(self.env_spec):
-                        continue
-                result[can.identify()] = can
+        for entry in self.packages.values():
+            can = entry.candidate
+            marker = can.req.marker
+            if isinstance(entry.marker, BaseMarker) and not entry.marker.is_any():
+                env_marker = exclude_multi(Marker(entry.marker), "extras", "dependency_groups")
+                if not env_marker.is_any():
+                    marker = env_marker if marker is None else marker & env_marker
+            if marker and not exclude_multi(marker, "extras", "dependency_groups").matches(self.env_spec):
+                continue
+            result[can.identify()] = can
         return result
 
     def _read_lockfile(self, lockfile: Mapping[str, Any]) -> None:
@@ -125,11 +150,7 @@ class LockedRepository(BaseRepository):
                 if "version" in package:
                     req_dict["version"] = f"=={package['version']}"
                 if "marker" in package:
-                    package_marker = get_marker(cast(str, package["marker"]))
-                    req_marker = exclude_multi(package_marker, "extras", "dependency_groups")
-                    group_marker = package_marker.inner.only("extras", "dependency_groups")
-                    if not req_marker.is_any():
-                        req_dict["marker"] = str(req_marker)
+                    group_marker = get_marker(cast(str, package["marker"])).inner
                 if vcs := package.get("vcs"):  # pragma: no cover
                     req_dict[vcs["type"]] = vcs["url"]
                     req_dict["ref"] = vcs.get("requested-revision")
@@ -302,13 +323,25 @@ class LockedRepository(BaseRepository):
             can = package.candidate
             if package.candidate.req.key in excludes:
                 continue
-            if evaluate_markers and can.req.marker and not can.req.marker.matches(self.env_spec):
+            effective_marker = can.req.marker
+            if isinstance(package.marker, BaseMarker):
+                evaluated_marker = evaluate_marker_groups(package.marker, extras, dependency_groups)
+                if evaluated_marker.is_empty():
+                    continue
+                if not evaluated_marker.is_any():
+                    eval_m = Marker(evaluated_marker)
+                    effective_marker = eval_m if effective_marker is None else effective_marker & eval_m
+            elif not package.marker.evaluate({"extras": set(extras), "dependency_groups": set(dependency_groups)}):
                 continue
-            if not package.marker.evaluate({"extras": set(extras), "dependency_groups": set(dependency_groups)}):
+            if evaluate_markers and effective_marker is not None and not effective_marker.matches(self.env_spec):
                 continue
             if can.req.groups and not any(g in can.req.groups for g in groups):
                 continue
-            yield package
+            if effective_marker != can.req.marker:
+                new_can = can.copy_with(dataclasses.replace(can.req, marker=effective_marker))
+                yield dataclasses.replace(package, candidate=new_can)
+            else:
+                yield package
 
     def merge_result(self, env_spec: EnvSpec, result: Iterable[Package]) -> None:
         is_new_target = env_spec not in self.targets
@@ -330,22 +363,31 @@ class LockedRepository(BaseRepository):
                     _restrict_marker(entry, markers[0], previous_targets)
                 self.packages[key] = entry
             else:
-                # merge markers
-                old_marker = existing.candidate.req.marker
-                if old_marker is None or entry.candidate.req.marker is None:
-                    new_marker = None
+                if (isinstance(existing.marker, BaseMarker) and not existing.marker.is_any()) or (
+                    isinstance(entry.marker, BaseMarker) and not entry.marker.is_any()
+                ):
+                    merged_marker = _full_package_marker(existing, self.environment.project) | _full_package_marker(
+                        entry, self.environment.project
+                    )
+                    existing.candidate.req = dataclasses.replace(existing.candidate.req, marker=None, groups=[])
+                    self.packages[key] = dataclasses.replace(existing, marker=merged_marker)
                 else:
-                    new_marker = old_marker | entry.candidate.req.marker
-                    bare_marker, py_spec = new_marker.split_pyspec()
-                    if py_spec.is_superset(self.environment.python_requires):
-                        new_marker = bare_marker
-                    if new_marker.is_any():
+                    # merge markers
+                    old_marker = existing.candidate.req.marker
+                    if old_marker is None or entry.candidate.req.marker is None:
                         new_marker = None
-                # merge groups
-                new_groups = list(set(existing.candidate.req.groups) | set(entry.candidate.req.groups))
-                existing.candidate.req = dataclasses.replace(
-                    existing.candidate.req, marker=new_marker, groups=new_groups
-                )
+                    else:
+                        new_marker = old_marker | entry.candidate.req.marker
+                        bare_marker, py_spec = new_marker.split_pyspec()
+                        if py_spec.is_superset(self.environment.python_requires):
+                            new_marker = bare_marker
+                        if new_marker.is_any():
+                            new_marker = None
+                    # merge groups
+                    new_groups = list(set(existing.candidate.req.groups) | set(entry.candidate.req.groups))
+                    existing.candidate.req = dataclasses.replace(
+                        existing.candidate.req, marker=new_marker, groups=new_groups
+                    )
                 # merge file hashes
                 for file in entry.candidate.hashes:
                     if file not in existing.candidate.hashes:
