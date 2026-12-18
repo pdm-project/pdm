@@ -1,0 +1,1 @@
+Ignore a project-local interpreter saved in `.pdm-python` that PDM did not create, so a `.pdm-python` shipped in a checkout can no longer run code through `pdm lock`/`list`/`info`/`outdated` (GHSA-5cwc-6mr9-96wr).
