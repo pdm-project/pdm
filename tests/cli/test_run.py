@@ -1507,3 +1507,16 @@ def test_run_script_in_working_dir_with_inline_metadata(project, pdm, capfd):
     capfd.readouterr()
     pdm(["run", "--working-dir", "subdir", "script.py"], obj=project, strict=True)
     assert capfd.readouterr()[0].strip() == "from subdir"
+
+
+@pytest.mark.parametrize("key", ["help", "name", "kind"])
+def test_run_json_shared_options_with_reserved_key(project, pdm, key):
+    project.pyproject.settings["scripts"] = {
+        "_": {key: "shared", "env": {"FOO": "bar"}},
+        "test_cmd": "true",
+    }
+    project.pyproject.write()
+    result = pdm(["run", "--json"], obj=project, strict=True)
+
+    shared = json.loads(result.outputs)["_"]
+    assert (shared["name"], shared["kind"], shared["env"]) == ("_", "shared", {"FOO": "bar"})
