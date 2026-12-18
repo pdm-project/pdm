@@ -505,7 +505,7 @@ class TaskRunner:
         out = {}
         for name in sorted(self.project.scripts):
             if name == "_":
-                data = out["_"] = dict(name="_", kind="shared", help="Shared options", **self.global_options)
+                data = out["_"] = {"help": "Shared options", **self.global_options, "name": "_", "kind": "shared"}
                 _fix_env_file(data)
                 continue
             task = self.get_task(name)
