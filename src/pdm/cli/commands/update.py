@@ -137,9 +137,10 @@ class Command(BaseCommand):
                 updated_deps[group] = list(all_dependencies[group])
             tracked_names.update(r.identify() for deps in updated_deps.values() for r in deps)
         else:
-            group = selection.one()
+            requested_group = selection.one()
+            group = normalize_name(requested_group)
             if locked_groups and group not in locked_groups:
-                raise ProjectError(f"Requested group not in lockfile: {group}")
+                raise ProjectError(f"Requested group not in lockfile: {requested_group}")
             dependencies = all_dependencies[group]
             for name in packages:
                 normalized_name = normalize_name(name)
