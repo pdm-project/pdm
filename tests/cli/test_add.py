@@ -41,7 +41,8 @@ def test_add_package(project, working_set, dev_option, pdm):
 
 
 @pytest.mark.parametrize("existing_lockfile", [False, True])
-def test_add_package_no_save(project, working_set, pdm, existing_lockfile):
+@pytest.mark.parametrize("group_options", [[], ["--group", "temporary"], ["--dev"]], ids=["default", "optional", "dev"])
+def test_add_package_no_save(project, working_set, pdm, existing_lockfile, group_options):
     if existing_lockfile:
         pdm(["lock"], obj=project, strict=True)
 
@@ -50,7 +51,7 @@ def test_add_package_no_save(project, working_set, pdm, existing_lockfile):
     original_project = pyproject_file.read_bytes()
     original_lock = lockfile.read_bytes() if existing_lockfile else None
 
-    pdm(["add", "--no-save", "requests"], obj=project, strict=True)
+    pdm(["add", "--no-save", *group_options, "requests"], obj=project, strict=True)
 
     for package in ("requests", "idna", "chardet", "urllib3", "certifi"):
         assert package in working_set
@@ -60,6 +61,26 @@ def test_add_package_no_save(project, working_set, pdm, existing_lockfile):
         assert not lockfile.exists()
     else:
         assert lockfile.read_bytes() == original_lock
+
+
+@pytest.mark.parametrize(
+    "options,error",
+    [
+        (["--no-sync", "requests"], "Cannot use --no-save with --no-sync."),
+        ([], "--no-save requires at least one package."),
+    ],
+)
+def test_add_package_no_save_invalid_options(project, working_set, pdm, options, error):
+    pyproject_file = project.root / "pyproject.toml"
+    original_project = pyproject_file.read_bytes()
+
+    result = pdm(["add", "--no-save", *options], obj=project)
+
+    assert result.exit_code != 0
+    assert error in result.stderr
+    assert pyproject_file.read_bytes() == original_project
+    assert not (project.root / "pdm.lock").exists()
+    assert "requests" not in working_set
 
 
 def test_add_package_no_lock(project, working_set, dev_option, pdm):
