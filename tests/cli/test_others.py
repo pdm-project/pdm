@@ -350,6 +350,19 @@ def test_export_keeps_dep_when_extras_have_narrower_marker(pdm, project):
     assert not any(line.startswith("requests[") for line in result_lines)
 
 
+@pytest.mark.usefixtures("repository")
+def test_export_pyproject_no_extras(pdm, project):
+    pdm(["add", "--no-sync", "--no-self", "requests[security]"], obj=project, strict=True)
+
+    result = pdm(["export", "--pyproject"], obj=project, strict=True)
+    assert "requests[security]>=2.19.1" in result.output.splitlines()
+
+    result = pdm(["export", "--pyproject", "--no-extras"], obj=project, strict=True)
+    result_lines = result.output.splitlines()
+    assert "requests>=2.19.1" in result_lines
+    assert not any(line.startswith("requests[") for line in result_lines)
+
+
 def test_completion_command(pdm):
     result = pdm(["completion", "bash"])
     assert result.exit_code == 0

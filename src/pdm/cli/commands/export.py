@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -88,6 +89,9 @@ class Command(BaseCommand):
         if options.pyproject:
             all_deps = project._resolve_dependencies(list(selection))
             packages = [r for group in selection for r in project.get_dependencies(group, all_deps)]
+            if not options.extras:
+                # Nothing is pinned from a lock file here, so strip the extras from the requirements themselves.
+                packages = [dataclasses.replace(r, extras=None) if r.extras else r for r in packages]
         else:
             if FLAG_INHERIT_METADATA not in project.lockfile.strategy:
                 raise PdmUsageError(
