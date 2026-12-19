@@ -53,7 +53,8 @@ class Command(BaseCommand):
             "Writes the requested requirements to pyproject.toml, resolves them with the previously locked groups, "
             "and updates the lockfile. The target dependency group is added to the locked groups; a new lockfile "
             "includes the default and target groups. Installs packages from the target group without removing "
-            "unrelated installed packages. Use --no-sync to leave the environment unchanged."
+            "unrelated installed packages. Use --no-sync to leave the environment unchanged. "
+            "Use --no-save to install without writing project files."
         )
         parser.add_argument(
             "-d",
@@ -71,25 +72,37 @@ class Command(BaseCommand):
             help="Only write pyproject.toml and do not sync the working set",
         )
 
+        parser.add_argument(
+            "--no-save",
+            action="store_true",
+            help="Install the packages without updating pyproject.toml or the lockfile",
+        )
+
     def handle(self, project: Project, options: argparse.Namespace) -> None:
         if options.editables and options.no_editable:
             raise PdmUsageError("`--no-editable` cannot be used with `-e/--editable`")
-        self.do_add(
-            project,
-            selection=GroupSelection.from_options(project, options),
-            sync=options.sync,
-            save=options.save_strategy or project.config["strategy.save"],
-            strategy=options.update_strategy or project.config["strategy.update"],
-            editables=options.editables,
-            packages=options.packages,
-            unconstrained=options.unconstrained,
-            no_editable=options.no_editable,
-            no_self=options.no_self,
-            dry_run=options.dry_run,
-            prerelease=options.prerelease,
-            fail_fast=options.fail_fast,
-            hooks=HookManager(project, options.skip),
-        )
+        try:
+            self.do_add(
+                project,
+                selection=GroupSelection.from_options(project, options),
+                sync=options.sync,
+                no_save=options.no_save,
+                save=options.save_strategy or project.config["strategy.save"],
+                strategy=options.update_strategy or project.config["strategy.update"],
+                editables=options.editables,
+                packages=options.packages,
+                unconstrained=options.unconstrained,
+                no_editable=options.no_editable,
+                no_self=options.no_self,
+                dry_run=options.dry_run,
+                prerelease=options.prerelease,
+                fail_fast=options.fail_fast,
+                hooks=HookManager(project, options.skip),
+            )
+        finally:
+            if options.no_save:
+                project.pyproject.reload()
+                project.lockfile.reload()
 
     @staticmethod
     def do_add(
@@ -97,6 +110,7 @@ class Command(BaseCommand):
         *,
         selection: GroupSelection,
         sync: bool = True,
+        no_save: bool = False,
         save: str = "compatible",
         strategy: str = "reuse",
         editables: Collection[str] = (),
@@ -118,6 +132,10 @@ class Command(BaseCommand):
 
         hooks = hooks or HookManager(project)
         check_project_file(project)
+        if no_save and not sync:
+            raise PdmUsageError("Cannot use --no-save with --no-sync.")
+        if no_save and not (packages or editables):
+            raise PdmUsageError("--no-save requires at least one package.")
         if editables and no_editable:
             raise PdmUsageError("Cannot use --no-editable with editable packages given.")
         group = selection.one()
@@ -128,7 +146,7 @@ class Command(BaseCommand):
         requirements: list[Requirement] = []
         lock_groups = ["default"] if project.lockfile.empty() else project.lockfile.groups
         if lock_groups is not None and normalized_group not in lock_groups:
-            if project.enable_write_lockfile:
+            if project.enable_write_lockfile and not no_save:
                 project.core.ui.info(f"Adding group [success]{group}[/] to lockfile")
             lock_groups.append(normalized_group)
         if (
@@ -140,7 +158,8 @@ class Command(BaseCommand):
                 project.core.ui.warn(f"Package [req]{name}[/] is the project itself.")
                 continue
             if (
-                r.is_file_or_url
+                not no_save
+                and r.is_file_or_url
                 and r.is_local_dir  # type: ignore[attr-defined]
                 and not (
                     r.path is not None  # type: ignore[attr-defined]
@@ -155,7 +174,11 @@ class Command(BaseCommand):
             key = r.identify()
             tracked_names.add(key)
             requirements.append(r)
-        if requirements:
+        if requirements and no_save:
+            project.core.ui.echo(
+                "Installing without saving: " + ", ".join(f"[req]{r.as_line()}[/]" for r in requirements)
+            )
+        elif requirements:
             project.core.ui.echo(
                 f"Adding {'[bold]global[/] ' if project.is_global else ''}packages to [primary]{group}[/] "
                 f"{'dev-' if selection.dev else ''}dependencies: "
@@ -190,19 +213,20 @@ class Command(BaseCommand):
                 groups=lock_groups,
             )
 
-        # Update dependency specifiers and lockfile hash.
-        deps_to_update = group_deps if unconstrained else requirements
-        save_version_specifiers(deps_to_update, resolved, save)
-        if not dry_run:
-            project.add_dependencies(deps_to_update, group, selection.dev or False)
-            project.write_lockfile(show_message=False)
-        hooks.try_emit("post_lock", resolution=resolved, dry_run=dry_run)
+        if not no_save:
+            # Update dependency specifiers and lockfile hash.
+            deps_to_update = group_deps if unconstrained else requirements
+            save_version_specifiers(deps_to_update, resolved, save)
+            if not dry_run:
+                project.add_dependencies(deps_to_update, group, selection.dev or False)
+                project.write_lockfile(show_message=False)
+        hooks.try_emit("post_lock", resolution=resolved, dry_run=dry_run or no_save)
         if sync:
             do_sync(
                 project,
                 selection=GroupSelection(project, groups=[group], default=False),
                 no_editable=no_editable and tracked_names,
-                no_self=no_self or group != "default",
+                no_self=no_self or no_save or group != "default",
                 requirements=list(group_deps),
                 dry_run=dry_run,
                 fail_fast=fail_fast,
