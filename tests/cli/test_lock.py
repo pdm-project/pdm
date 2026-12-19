@@ -524,6 +524,44 @@ def test_lock_check_no_change_success(pdm, project, repository):
     assert result.exit_code == 0
 
 
+@pytest.mark.parametrize("version_offset", ["older", "newer"])
+def test_lock_check_strict_rejects_other_lockfile_version(pdm, project, repository, version_offset):
+    project.add_dependencies(["requests"])
+    result = pdm(["lock"], obj=project)
+    assert result.exit_code == 0
+
+    spec = project.lockfile.spec_version
+    if version_offset == "older":
+        lock_version = f"{spec.major}.{spec.minor - 1}.0"
+    else:
+        lock_version = f"{spec.major}.{spec.minor}.{spec.micro + 1}"
+    project.lockfile._data["metadata"]["lock_version"] = lock_version
+    project.lockfile.write(show_message=False)
+    project.lockfile.reload()
+
+    # Without --strict a version mismatch only warns.
+    result = pdm(["lock", "--check"], obj=project)
+    assert result.exit_code == 0
+
+    result = pdm(["lock", "--check", "--strict"], obj=project)
+    assert result.exit_code == 1
+
+
+def test_lock_check_strict_accepts_current_lockfile_version(pdm, project, repository):
+    project.add_dependencies(["requests"])
+    result = pdm(["lock"], obj=project)
+    assert result.exit_code == 0
+
+    result = pdm(["lock", "--check", "--strict"], obj=project)
+    assert result.exit_code == 0
+
+
+def test_lock_strict_requires_check(pdm, project):
+    result = pdm(["lock", "--strict"], obj=project)
+    assert result.exit_code != 0
+    assert "--strict can only be used with --check" in result.stderr
+
+
 @pytest.mark.parametrize("lock_format", ["pdm", "pylock"])
 def test_lock_check_uses_canonical_inputs(pdm, project, repository, lock_format):
     project.project_config["lock.format"] = lock_format
