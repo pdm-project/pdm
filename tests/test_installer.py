@@ -44,6 +44,7 @@ def _prepare_project_for_env(project: Project, env_cls: type[BaseEnvironment]):
     project._python = None
     if env_cls is PythonEnvironment:
         venv.create(project.root / ".venv", symlinks=True)
+        project.record_local_venv(project.root / ".venv")
         project.project_config["python.use_venv"] = True
 
 

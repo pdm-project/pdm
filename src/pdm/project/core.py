@@ -55,12 +55,28 @@ if TYPE_CHECKING:
     from pdm.installers.base import BaseSynchronizer
     from pdm.models.caches import CandidateInfoCache, HashCache, WheelCache
     from pdm.models.candidates import Candidate
+    from pdm.models.venv import VirtualEnv
     from pdm.resolver.base import Resolver
     from pdm.resolver.providers import BaseProvider
     from pdm.resolver.reporters import RichLockReporter
 
 
 PYENV_ROOT = os.path.expanduser(os.getenv("PYENV_ROOT", "~/.pyenv"))
+
+
+def _venv_python_version(venv: VirtualEnv) -> str:
+    """The Python version recorded in a virtualenv's pyvenv.cfg, read without executing it.
+
+    Returns an empty string when it cannot be determined, so the caller falls back to probing.
+    """
+    raw = (venv.venv_config.get("version") or venv.venv_config.get("version_info") or "").strip()
+    nums: list[str] = []
+    for part in raw.replace(".", " ").split():
+        if part.isdigit():
+            nums.append(part)
+        else:
+            break
+    return ".".join(nums[:3])
 
 
 class Project:
@@ -333,7 +349,7 @@ class Project:
           committed file. It is also resolved against the current directory when probed, which this
           method cannot assume, so it is never trusted.
         - An absolute path that resolves inside the project is not trusted. An in-project
-          virtualenv is still used, through the dedicated venv discovery later in
+          virtualenv PDM created is still used, through the dedicated venv discovery later in
           ``resolve_interpreter``, not through this saved-path shortcut, so legitimate
           ``.venv`` workflows keep working. A location-only exemption is unsafe because a
           checkout can ship a ``.venv`` with an executable stand-in at ``bin/python``.
@@ -349,6 +365,49 @@ class Project:
         except (OSError, RuntimeError):  # RuntimeError: symlink loop before Python 3.13
             return True
         return is_path_relative_to(resolved, root)
+
+    @cached_property
+    def _local_venv_record(self) -> Path:
+        # Machine-local list of in-project virtualenvs PDM created or the user selected for this
+        # project, keyed by project path. Kept outside the project tree so that a git checkout
+        # cannot forge trust by committing a file. See GHSA-5cwc-6mr9-96wr.
+        root_hash = hashlib.sha224(os.path.normcase(str(self.root)).encode("utf-8")).hexdigest()
+        return self.cache_dir / "venvs" / f"{self.root.name or 'project'}-{root_hash[:12]}.txt"
+
+    def record_local_venv(self, venv_root: Path) -> None:
+        """Remember an in-project virtualenv PDM created or the user selected with ``pdm use``,
+        so that ``resolve_interpreter`` may reuse it. See ``_is_untrusted_local_venv``."""
+        try:
+            entry = str(venv_root.resolve())
+        except (OSError, RuntimeError):
+            return
+        record = self._local_venv_record
+        existing = record.read_text("utf-8").splitlines() if record.exists() else []
+        if entry not in existing:
+            record.parent.mkdir(parents=True, exist_ok=True)
+            with record.open("a", encoding="utf-8") as fp:
+                fp.write(entry + "\n")
+
+    def _is_untrusted_local_venv(self, venv_root: Path) -> bool:
+        """Whether an auto-discovered virtualenv sits inside the project but PDM did not create it.
+
+        A checkout can ship a ``.venv`` with an executable stand-in at ``bin/python``, and probing
+        it for its version would run that code (GHSA-5cwc-6mr9-96wr). Only an in-project venv PDM
+        created, or one the user selected with ``pdm use``, is trusted. Its path is remembered in
+        machine-local state (``_local_venv_record``) that a git checkout cannot forge. A virtualenv
+        outside the project is trusted, since a checkout cannot place one there.
+        """
+        try:
+            resolved = venv_root.resolve()
+            root = self.root.resolve()
+        except (OSError, RuntimeError):  # RuntimeError: symlink loop before Python 3.13
+            return True
+        if not is_path_relative_to(resolved, root):
+            return False
+        record = self._local_venv_record
+        if not record.exists():
+            return True
+        return str(resolved) not in record.read_text("utf-8").splitlines()
 
     def resolve_interpreter(self) -> PythonInfo:
         """Get the Python interpreter path."""
@@ -408,6 +467,20 @@ class Project:
                     return python
             # otherwise, get a venv associated with the project
             for _, venv in iter_venvs(self):
+                if self._is_untrusted_local_venv(venv.root):
+                    # An in-project virtualenv PDM did not create may be shipped in a checkout, and
+                    # probing its interpreter for a version would run its code. Ignore it unless PDM
+                    # created it or the user selected it. See GHSA-5cwc-6mr9-96wr.
+                    note(
+                        f"Ignoring the in-project virtualenv at [success]{venv.root}[/] because PDM "
+                        "did not create it. Run [success]pdm use[/] to select it, or set "
+                        "[success]PDM_PYTHON[/]."
+                    )
+                    continue
+                # Read the version from pyvenv.cfg rather than executing the interpreter to probe it.
+                venv_version = _venv_python_version(venv)
+                if venv_version and not self.python_requires.contains(venv_version, True):
+                    continue
                 python = PythonInfo.from_path(venv.interpreter)
                 if match_version(python) and not (ignore_active_venv and is_active_venv(python)):
                     note(f"Virtualenv [success]{venv.root}[/] is reused.")

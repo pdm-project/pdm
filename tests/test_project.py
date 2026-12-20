@@ -339,6 +339,7 @@ def test_project_use_venv(project):
     scripts = "Scripts" if os.name == "nt" else "bin"
     suffix = ".exe" if os.name == "nt" else ""
     venv.create(project.root / "venv", symlinks=True)
+    project.record_local_venv(project.root / "venv")
 
     project.project_config["python.use_venv"] = True
     env = project.environment
@@ -375,6 +376,7 @@ def test_ignore_saved_python(project, monkeypatch):
     scripts = "Scripts" if os.name == "nt" else "bin"
     suffix = ".exe" if os.name == "nt" else ""
     venv.create(project.root / "venv", symlinks=True)
+    project.record_local_venv(project.root / "venv")
     monkeypatch.setenv("PDM_IGNORE_SAVED_PYTHON", "1")
     assert project.python.executable != project._saved_python
     assert project.python.executable == project.root / "venv" / scripts / f"python{suffix}"
@@ -404,16 +406,36 @@ def test_untrusted_project_pdm_python_is_ignored(project, monkeypatch):
 
 def test_in_project_venv_still_resolved_when_saved_python_ignored(project, monkeypatch):
     # Ignoring an in-project `.pdm-python` must not break the normal in-project venv: the
-    # dedicated venv discovery still finds and uses it.
+    # dedicated venv discovery still finds and uses a venv PDM created (trusted).
     monkeypatch.delenv("PDM_PYTHON", raising=False)
     project.project_config["python.use_venv"] = True
     project._python = None
     scripts = "Scripts" if os.name == "nt" else "bin"
     suffix = ".exe" if os.name == "nt" else ""
     venv.create(project.root / ".venv", symlinks=True)
+    project.record_local_venv(project.root / ".venv")
     venv_python = project.root / ".venv" / scripts / f"python{suffix}"
     project.root.joinpath(".pdm-python").write_text(str(venv_python), "utf-8")
     assert project.python.executable == venv_python
+
+
+def test_untrusted_in_project_venv_is_ignored(project, monkeypatch):
+    # A `.venv` shipped in a checkout that PDM did not create must not be auto-used: probing its
+    # interpreter for a version would run repository code. See GHSA-5cwc-6mr9-96wr.
+    monkeypatch.delenv("PDM_PYTHON", raising=False)
+    project.project_config["python.use_venv"] = True
+    project._saved_python = None
+    project._python = None
+    scripts = "Scripts" if os.name == "nt" else "bin"
+    suffix = ".exe" if os.name == "nt" else ""
+    venv.create(project.root / ".venv", symlinks=True)
+    venv_root = project.root / ".venv"
+    # Not created or selected through PDM, so it is untrusted and skipped by discovery.
+    assert project._is_untrusted_local_venv(venv_root) is True
+    # Once PDM records it (via create or `pdm use`), it becomes trusted and is reused.
+    project.record_local_venv(venv_root)
+    assert project._is_untrusted_local_venv(venv_root) is False
+    assert project.python.executable == venv_root / scripts / f"python{suffix}"
 
 
 def test_select_dependencies(project):

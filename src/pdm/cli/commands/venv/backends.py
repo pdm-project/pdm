@@ -131,6 +131,9 @@ class Backend(abc.ABC):
             )
         self._ensure_clean(location, force)
         self.perform_create(location, args, prompt=prompt)
+        if in_project:
+            # Trust this in-project venv for later interpreter resolution. See GHSA-5cwc-6mr9-96wr.
+            self.project.record_local_venv(location)
         return location
 
     @abc.abstractmethod
