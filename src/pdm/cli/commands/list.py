@@ -24,6 +24,7 @@ from pdm.exceptions import PdmUsageError
 from pdm.models.project_info import normalize_project_url_label
 from pdm.models.requirements import Requirement
 from pdm.project import Project
+from pdm.utils import normalize_name
 
 # Group label for subdependencies
 SUBDEP_GROUP_LABEL = ":sub"
@@ -137,10 +138,10 @@ class Command(BaseCommand):
         # Include everything by default (*) then exclude after.
         # Check to make sure that only valid dep group names are given.
         valid_groups = {*list(project.iter_groups()), SUBDEP_GROUP_LABEL}
-        include = set(parse_comma_separated_string(options.include, lowercase=False, asterisk_values=valid_groups))
+        include = _parse_groups(options.include, valid_groups)
         if not all(g in valid_groups for g in include):
             raise PdmUsageError(f"--include groups must be selected from: {valid_groups}")
-        exclude = set(parse_comma_separated_string(options.exclude, lowercase=False, asterisk_values=valid_groups))
+        exclude = _parse_groups(options.exclude, valid_groups)
         if exclude and not all(g in valid_groups for g in exclude):
             raise PdmUsageError(f"--exclude groups must be selected from: {valid_groups}")
 
@@ -289,6 +290,12 @@ class Command(BaseCommand):
         else:
             formatted = [row.rich(fields) for row in records]
             ui.display_columns(formatted, fields)
+
+
+def _parse_groups(comma_string: str, valid_groups: set[str]) -> set[str]:
+    """Parse the --include/--exclude groups, normalizing them like the group names in `valid_groups`."""
+    groups = parse_comma_separated_string(comma_string, lowercase=False, asterisk_values=valid_groups)
+    return {g if g == SUBDEP_GROUP_LABEL else normalize_name(g) for g in groups}
 
 
 def parse_comma_separated_string(
