@@ -199,8 +199,19 @@ class Command(BaseCommand):
             save_version_specifiers(chain.from_iterable(updated_deps.values()), resolved, save)
         if not dry_run:
             if unconstrained:
+                # Groups are tracked by their normalized names, save them under the names used in pyproject.toml
+                pyproject = project.pyproject
+                group_names = {
+                    normalize_name(name): name
+                    for table in (
+                        pyproject.settings.get("dev-dependencies", {}),
+                        pyproject.dependency_groups,
+                        pyproject.metadata.get("optional-dependencies", {}),
+                    )
+                    for name in table
+                }
                 for group, deps in updated_deps.items():
-                    project.add_dependencies(deps, group, selection.dev or False)
+                    project.add_dependencies(deps, group_names.get(group, group), selection.dev or False)
             project.write_lockfile(show_message=False)
         hooks.try_emit("post_lock", resolution=resolved, dry_run=dry_run)
         if sync or dry_run:

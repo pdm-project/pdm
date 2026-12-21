@@ -383,3 +383,17 @@ def test_update_dependency_group_with_include(project, pdm):
 def test_update_with_package_and_non_normalized_group(project, pdm, group):
     pdm(["add", "-G", group, "requests"], obj=project, strict=True)
     pdm(["update", "requests", "-G", group], obj=project, strict=True)
+
+
+@pytest.mark.usefixtures("working_set")
+@pytest.mark.parametrize("args", [[], ["-G", "Dev_Tools"], ["-G", "Dev_Tools", "pytz"]])
+def test_update_unconstrained_non_normalized_group(project, pdm, repository, args):
+    project.project_config["strategy.save"] = "compatible"
+    pdm(["add", "-dG", "Dev_Tools", "pytz"], obj=project, strict=True)
+    assert project.pyproject.dependency_groups["Dev_Tools"] == ["pytz~=2019.3"]
+    repository.add_candidate("pytz", "2020.2")
+
+    pdm(["update", "--unconstrained", *args], obj=project, strict=True)
+
+    assert project.get_locked_repository().candidates["pytz"].version == "2020.2"
+    assert project.pyproject.dependency_groups["Dev_Tools"] == ["pytz~=2020.2"]
