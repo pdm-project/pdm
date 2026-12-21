@@ -619,7 +619,11 @@ class Project:
             result = {"pypi": self._pypi_source(self.project_config), **result}
 
         stored = {source.name: source for source in self.global_config.iter_sources()}
-        stored["pypi"] = self._pypi_source(self.global_config)
+        flat_pypi = self._pypi_source(self.global_config)
+        if "pypi" in stored:
+            stored["pypi"].merge_global_source(flat_pypi)
+        else:
+            stored["pypi"] = flat_pypi
         for name, source in result.items():
             source.merge_global_source(stored.pop(name, None))
         if include_stored:
