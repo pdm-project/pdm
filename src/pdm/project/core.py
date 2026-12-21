@@ -580,18 +580,23 @@ class Project:
     @property
     def default_source(self) -> RepositoryConfig:
         """Get the default source from the pypi setting"""
-        config = RepositoryConfig(
+        source = self._pypi_source(self.project_config)
+        source.merge_global_source(self._pypi_source(self.global_config))
+        return source
+
+    @staticmethod
+    def _pypi_source(config: Mapping[str, Any]) -> RepositoryConfig:
+        return RepositoryConfig(
             config_prefix="pypi",
             name="pypi",
-            url=self.config["pypi.url"],
-            verify_ssl=self.config["pypi.verify_ssl"],
-            username=self.config.get("pypi.username"),
-            password=self.config.get("pypi.password"),
-            ca_certs=self.config.get("pypi.ca_certs"),
-            client_cert=self.config.get("pypi.client_cert"),
-            client_key=self.config.get("pypi.client_key"),
+            url=config.get("pypi.url"),
+            verify_ssl=config.get("pypi.verify_ssl"),
+            username=config.get("pypi.username"),
+            password=config.get("pypi.password"),
+            ca_certs=config.get("pypi.ca_certs"),
+            client_cert=config.get("pypi.client_cert"),
+            client_key=config.get("pypi.client_key"),
         )
-        return config
 
     @property
     def sources(self) -> list[RepositoryConfig]:
@@ -602,21 +607,23 @@ class Project:
         for source in self.pyproject.settings.get("source", []):
             result[source["name"]] = RepositoryConfig(**source, config_prefix="pypi")
 
-        def merge_sources(other_sources: Iterable[RepositoryConfig]) -> None:
-            for source in other_sources:
-                name = source.name
-                if name in result:
-                    result[name].passive_update(source)
-                elif include_stored:
-                    result[name] = source
+        for source in self.project_config.iter_sources():
+            if source.name in result:
+                result[source.name].passive_update(source)
+            elif include_stored:
+                result[source.name] = source
 
-        merge_sources(self.project_config.iter_sources())
-        merge_sources(self.global_config.iter_sources())
         if "pypi" in result:
-            result["pypi"].passive_update(self.default_source)
+            result["pypi"].passive_update(self._pypi_source(self.project_config))
         elif include_stored:
-            # put pypi source at the beginning
-            result = {"pypi": self.default_source, **result}
+            result = {"pypi": self._pypi_source(self.project_config), **result}
+
+        stored = {source.name: source for source in self.global_config.iter_sources()}
+        stored["pypi"] = self._pypi_source(self.global_config)
+        for name, source in result.items():
+            source.merge_global_source(stored.pop(name, None))
+        if include_stored:
+            result.update(stored)
 
         sources: list[RepositoryConfig] = []
         for source in result.values():

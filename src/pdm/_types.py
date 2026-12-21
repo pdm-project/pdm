@@ -32,18 +32,31 @@ class RepositoryConfig:
     include_packages: list[str] = dc.field(default_factory=list)
     exclude_packages: list[str] = dc.field(default_factory=list)
 
+    _allow_keyring: bool = dc.field(default=True, init=False, repr=False, compare=False)
+
     def __post_init__(self) -> None:
         self.include_packages = [_normalize_pattern(p) for p in self.include_packages]
         self.exclude_packages = [_normalize_pattern(p) for p in self.exclude_packages]
 
     def populate_keyring_auth(self) -> None:
-        if self.username is None or self.password is None:
+        if self._allow_keyring and (self.username is None or self.password is None):
             from pdm.models.auth import keyring
 
             service = f"pdm-{self.config_prefix}-{self.name}"
             auth = keyring.get_auth_info(service, self.username)
             if auth is not None:
                 self.username, self.password = auth
+
+    def merge_global_source(self, other: RepositoryConfig | None) -> None:
+        """Only a matching global URL authorizes use of name-based credentials."""
+        self._allow_keyring = False
+        if other is None:
+            return
+        if other.url and (self.url is None or self.url == other.url):
+            self._allow_keyring = True
+        else:
+            other = dc.replace(other, username=None, password=None, client_cert=None, client_key=None)
+        self.passive_update(other)
 
     def passive_update(self, other: RepositoryConfig | None = None, **kwargs: Any) -> None:
         """An update method that prefers the existing value over the new one."""
