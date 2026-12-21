@@ -946,3 +946,8 @@ def test_list_csv_include_exclude(project, pdm):
 )
 def test_listable_licenses(metadata, expected):
     assert Listable(Distribution("foo", "1.0", metadata=metadata), set()).licenses == expected
+
+
+def test_listable_groups_are_sorted():
+    groups = {"test", "docs", "default", "dev", ":sub"}
+    assert Listable(Distribution("foo", "1.0"), groups).groups == "default|:sub|dev|docs|test"
