@@ -149,21 +149,25 @@ class Command(BaseCommand):
         from pdm.cli.commands.publish.repository import Repository
 
         repository = options.repository or os.getenv("PDM_PUBLISH_REPO", "pypi")
-        username = options.username or os.getenv("PDM_PUBLISH_USERNAME")
-        password = options.password or os.getenv("PDM_PUBLISH_PASSWORD")
-        ca_certs = options.ca_certs or os.getenv("PDM_PUBLISH_CA_CERTS")
-
         config = project.project_config.get_repository_config(repository, "repository")
+        global_config = project.global_config.get_repository_config(repository, "repository")
         if config is None:
-            config = project.global_config.get_repository_config(repository, "repository")
-            if config is None:
-                raise PdmUsageError(f"Missing repository config of {repository}")
+            config = global_config
+            allow_credentials = True
         else:
-            global_config = project.global_config.get_repository_config(repository, "repository")
-            if global_config is not None:
-                config.passive_update(global_config)
+            allow_credentials = config.merge_global_source(global_config)
+            # For an explicit URL, only the global mapping can identify its keyring entry.
+            if "://" in repository and global_config is not None:
+                config.name = global_config.name
 
-        assert config.url is not None
+        if config is None or not config.url:
+            raise PdmUsageError(f"Missing repository config of {repository}")
+
+        username, password = options.username, options.password
+        if allow_credentials:
+            username = username or os.getenv("PDM_PUBLISH_USERNAME")
+            password = password or os.getenv("PDM_PUBLISH_PASSWORD")
+        ca_certs = options.ca_certs or os.getenv("PDM_PUBLISH_CA_CERTS")
         if username is not None:
             config.username = username
         if password is not None:
@@ -172,7 +176,8 @@ class Command(BaseCommand):
             config.ca_certs = ca_certs
         if options.verify_ssl is False:
             config.verify_ssl = options.verify_ssl
-        config.populate_keyring_auth()
+        if config.name != "__unknown__":
+            config.populate_keyring_auth()
         return Repository(project, config)
 
     def handle(self, project: Project, options: argparse.Namespace) -> None:

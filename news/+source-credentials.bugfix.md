@@ -1,1 +1,1 @@
-Only use global index credentials and name-based keyring entries when the project source URL matches the globally configured URL.
+Require matching URLs before sharing global credentials or name-based keyring entries with project indexes and upload repositories. Apply the same check to upload credentials from environment variables.

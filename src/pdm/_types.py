@@ -89,16 +89,17 @@ class RepositoryConfig:
             if auth is not None:
                 self.username, self.password = auth
 
-    def merge_global_source(self, other: RepositoryConfig | None) -> None:
-        """Only a matching global URL authorizes use of name-based credentials."""
+    def merge_global_source(self, other: RepositoryConfig | None) -> bool:
+        """Merge global settings and return whether the URL permits stored credentials."""
         self._allow_keyring = False
         if other is None:
-            return
+            return False
         if other.url and (self.url is None or _source_urls_match(self.url, other.url)):
             self._allow_keyring = True
         else:
             other = dc.replace(other, username=None, password=None, client_cert=None, client_key=None)
         self.passive_update(other)
+        return self._allow_keyring
 
     def passive_update(self, other: RepositoryConfig | None = None, **kwargs: Any) -> None:
         """An update method that prefers the existing value over the new one."""

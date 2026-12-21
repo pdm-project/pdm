@@ -279,6 +279,8 @@ password = "<secret>"
 ca_certs = "/path/to/custom-cacerts.pem"
 ```
 
+If a project defines a named upload repository, its URL must match the global URL for PDM to use global credentials, name-based keyring entries, or credentials from environment variables. For a project-only repository, specify the upload URL directly with `--repository` or `PDM_PUBLISH_REPO` to use environment credentials.
+
 Alternatively, these credentials can be provided with env vars:
 
 ```bash
