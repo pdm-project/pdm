@@ -890,3 +890,36 @@ def test_project_source_override_sends_no_global_auth(project, httpserver: HTTPS
     response = project.environment.session.get(httpserver.url_for("/simple/demo"))
     assert response.is_success
     assert "Authorization" not in response.request.headers
+
+
+@pytest.mark.parametrize(
+    "url, stored_url, matches",
+    [
+        (None, "https://example.org/simple", True),
+        ("HTTPS://EXAMPLE.org:443/simple/", "https://example.org/simple", True),
+        ("https://example.org/%73imple", "https://example.org/simple", True),
+        ("https://example.org/项目 team", "https://example.org/%e9%a1%b9%e7%9b%ae%20team", True),
+        ("https://example.org/源", "https://example.org/%E6%BA%90", True),
+        ("https://example.org/a%2fb", "https://example.org/a%2Fb", True),
+        ("https://example.org/a%2Fb", "https://example.org/a/b", False),
+        ("https://example.org/a%252Fb", "https://example.org/a%2Fb", False),
+        ("https://example.org/Simple", "https://example.org/simple", False),
+        ("https://example.org:8443/simple", "https://example.org/simple", False),
+        ("https://example.org/?a=b%26c=d", "https://example.org/?a=b&c=d", False),
+        ("https://example.org@other.org/simple", "https://example.org/simple", False),
+    ],
+)
+def test_source_url_equivalence_for_credentials(project, mocker, url, stored_url, matches):
+    source = {"name": "private"}
+    if url is not None:
+        source["url"] = url
+    project.pyproject.settings["source"] = [source]
+    project.global_config["pypi.private.url"] = stored_url
+    project.global_config["pypi.private.username"] = "user"
+    lookup = mocker.patch("pdm.models.auth.keyring.get_auth_info", return_value=("user", "secret"))
+
+    (index,) = project.get_sources()
+    assert index.username == ("user" if matches else None)
+    index.populate_keyring_auth()
+    assert lookup.called is matches
+    assert index.password == ("secret" if matches else None)

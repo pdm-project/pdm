@@ -14,6 +14,48 @@ def _normalize_pattern(pattern: str) -> str:
     return re.sub(r"[^A-Za-z0-9?*\[\]-]+", "-", pattern).lower()
 
 
+def _source_urls_match(left: str, right: str) -> bool:
+    from urllib.parse import quote, urlsplit
+
+    if left == right:
+        return True
+
+    def normalize_escape(match: re.Match[str]) -> str:
+        # Decode only unreserved characters. Encoded delimiters like %2F must
+        # stay distinct from literal delimiters, even inside a query.
+        char = chr(int(match[1], 16))
+        return char if char.isascii() and (char.isalnum() or char in "-._~") else match[0].upper()
+
+    def normalize_component(value: str) -> str:
+        encoded = quote(value, safe="!$&'()*+,/:;=?@%")
+        return re.sub(r"%([0-9a-fA-F]{2})", normalize_escape, encoded)
+
+    def normalize(url: str) -> tuple[str, ...]:
+        # Keep templates literal until environment variables have been expanded.
+        if "{" in url or re.search(r"[\x00-\x1f]", url):
+            return (url,)
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return (url,)
+        authority = parts.netloc
+        if authority.isascii() and "@" not in authority and "%" not in authority:
+            authority = authority.lower()
+            if parts.port == (443 if parts.scheme == "https" else 80):
+                authority = authority.rsplit(":", 1)[0]
+        return (
+            parts.scheme,
+            authority,
+            normalize_component(parts.path.removesuffix("/")),
+            normalize_component(parts.query),
+            normalize_component(parts.fragment),
+        )
+
+    try:
+        return normalize(left) == normalize(right)
+    except ValueError:
+        return False
+
+
 @dc.dataclass
 class RepositoryConfig:
     """Private dataclass to be subclassed"""
@@ -52,7 +94,7 @@ class RepositoryConfig:
         self._allow_keyring = False
         if other is None:
             return
-        if other.url and (self.url is None or self.url == other.url):
+        if other.url and (self.url is None or _source_urls_match(self.url, other.url)):
             self._allow_keyring = True
         else:
             other = dc.replace(other, username=None, password=None, client_cert=None, client_key=None)

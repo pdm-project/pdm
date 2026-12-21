@@ -217,7 +217,8 @@ In addition, CA certificates specified by env vars `REQUESTS_CA_BUNDLE` and `CUR
 ### Index configuration merging
 
 Index configurations are merged with the `name` field of `[[tool.pdm.source]]` table or `pypi.<name>` key in the config file.
-To use global credentials or a password saved in keyring by index name, the global index URL must match the project index URL exactly.
+To use global credentials or a password saved in keyring by index name, the global index URL must match the project index URL. PDM accepts equivalent percent encodings, host name casing, default ports, and an optional trailing slash. An encoded slash (`%2F`) remains distinct from a path separator.
+If the project specifies only the index name, PDM uses the globally configured URL and credentials.
 For example, if you have the following configuration:
 
 ```toml
