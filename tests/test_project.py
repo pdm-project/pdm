@@ -368,6 +368,21 @@ def test_project_auto_detect_venv(project):
     assert not project.environment.is_local
 
 
+@pytest.mark.parametrize("path", ["python", "./bin/python", "../python", "~/.venv/bin/python", ""])
+def test_saved_python_ignores_non_absolute_paths(project, path):
+    (project.root / ".pdm-python").write_text(path, encoding="utf-8")
+    assert project._saved_python is None
+
+
+def test_saved_python_accepts_absolute_path(project, monkeypatch):
+    path = (project.root / ".venv" / "bin" / "python").as_posix()
+    (project.root / ".pdm-python").write_text(f"{path}\n", encoding="utf-8")
+    assert project._saved_python == path
+
+    monkeypatch.setenv("PDM_PYTHON", "custom-python")
+    assert project._saved_python == "custom-python"
+
+
 @pytest.mark.path
 def test_ignore_saved_python(project, monkeypatch):
     project.project_config["python.use_venv"] = True
@@ -443,7 +458,7 @@ def test_dev_dependencies_merge_does_not_modify_dependency_groups(tmp_path, core
 
 @pytest.mark.path
 def test_set_non_exist_python_path(project_no_init):
-    project_no_init._saved_python = "non-exist-python"
+    project_no_init._saved_python = (project_no_init.root / "non-exist-python").as_posix()
     project_no_init._python = None
     assert project_no_init.python.executable.name != "non-exist-python"
 

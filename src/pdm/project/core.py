@@ -294,7 +294,9 @@ class Project:
         if os.getenv("PDM_PYTHON"):
             return os.getenv("PDM_PYTHON")
         with contextlib.suppress(FileNotFoundError):
-            return self.root.joinpath(".pdm-python").read_text("utf-8").strip()
+            path = self.root.joinpath(".pdm-python").read_text("utf-8").strip()
+            if Path(path).is_absolute():
+                return path
         return None
 
     @_saved_python.setter
