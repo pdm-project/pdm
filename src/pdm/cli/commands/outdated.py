@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import functools
 import json
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from fnmatch import fnmatch
@@ -112,10 +113,13 @@ class Command(BaseCommand):
         resolved = {strip_extras(k)[0]: v for k, v in project.get_locked_repository().candidates.items()}
 
         collected: list[ListPackage] = []
-        project_dependencies: dict[str, list[str]] = {}
+        project_dependencies_set: dict[str, set[str]] = defaultdict(set)
         for group, dependencies in project.all_dependencies.items():
             for dep in dependencies:
-                project_dependencies.setdefault(cast(str, dep.key), []).append(group)
+                project_dependencies_set[cast(str, dep.key)].add(group)
+        project_dependencies: dict[str, list[str]] = {
+            name: sorted(groups, key=lambda g: (g != "default", g)) for name, groups in project_dependencies_set.items()
+        }
 
         for name, distribution in installed.items():
             if not self._match_pattern(name, options.patterns):

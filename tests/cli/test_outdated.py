@@ -113,3 +113,57 @@ def test_outdated_compares_versions(installed, latest, expected):
 
     package = ListPackage("requests", ["default"], installed, installed, latest)
     assert Command._is_outdated(package) is expected
+
+
+@mock.patch("pdm.termui.ROUNDED", ASCII)
+@pytest.mark.usefixtures("working_set")
+def test_outdated_groups_are_deduplicated_and_sorted(project, pdm, index, mocker):
+    from pdm.models.requirements import parse_requirement
+
+    pdm(["add", "requests"], obj=project, strict=True, cleanup=False)
+    project.project_config["pypi.url"] = "https://my.pypi.org/simple"
+    del project.pyproject.settings["source"]
+    project.pyproject.write()
+    index["/simple/requests/"] = b"""\
+<!DOCTYPE html>
+<html>
+  <body>
+    <h1>requests</h1>
+    <a
+      href="http://fixtures.test/artifacts/requests-2.20.0-py3-none-any.whl"
+      data-requires-python=">=3.7"
+    >
+      requests-2.20.0-py3-none-any.whl
+    </a>
+  </body>
+</html>
+"""
+    req_win = parse_requirement("requests>=2.18; sys_platform == 'win32'")
+    req_other = parse_requirement("requests>=2.18; sys_platform != 'win32'")
+    req_plain = parse_requirement("requests")
+    mocker.patch.object(
+        type(project),
+        "all_dependencies",
+        new_callable=mock.PropertyMock,
+        return_value={
+            "test": [req_plain],
+            "docs": [req_plain],
+            "default": [req_win, req_other],
+            "dev": [req_plain],
+        },
+    )
+
+    result = pdm(["outdated", "--json"], obj=project, strict=True, cleanup=False)
+    json_output = json.loads(result.stdout)
+    assert json_output == [
+        {
+            "package": "requests",
+            "groups": ["default", "dev", "docs", "test"],
+            "installed_version": "2.19.1",
+            "pinned_version": "2.19.1",
+            "latest_version": "2.20.0",
+        }
+    ]
+
+    table = pdm(["outdated"], obj=project, strict=True, cleanup=False)
+    assert "| requests | default, dev, docs, test | 2.19.1    | 2.19.1 | 2.20.0 |" in table.stdout
