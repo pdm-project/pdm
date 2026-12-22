@@ -120,3 +120,62 @@ def test_export_editable_local_subdirectory_with_whitespace_quotes_path(project)
     assert "file://" not in result
     assert "#egg=" not in result
     assert "#subdirectory=" not in result
+
+
+def test_export_editable_subdirectory_keeps_absolute_path(project):
+    """An absolute checkout outside the project stays absolute after the subdirectory is joined."""
+    outside = project.root.parent / f"abs-{project.root.name}"
+    package = outside / "pkg-core"
+    package.mkdir(parents=True)
+    package.joinpath("pyproject.toml").write_text(
+        '[project]\nname = "pkg-core"\nversion = "0.1.0"\n',
+        encoding="utf-8",
+    )
+
+    with cd(project.root):
+        req = parse_requirement(f"pkg-core @ {outside.as_uri()}#subdirectory=pkg-core", True)
+
+    options = Namespace(expandvars=False, hashes=False, editable_self=False)
+    options.self = False
+    result = requirements.export(project, [req], options)
+
+    assert f"-e {(outside / 'pkg-core').as_posix()}" in result.splitlines()
+    assert "file://" not in result
+    assert "#egg=" not in result
+    assert "#subdirectory=" not in result
+
+
+def test_export_editable_subdirectory_keeps_parent_relative_path(project):
+    """A subdirectory that climbs above the project root stays ``../``, not ``./../``."""
+    parent = project.root / "packages" / "mono"
+    parent.mkdir(parents=True)
+
+    with cd(project.root):
+        req = parse_requirement(f"pkg-core @ {parent.as_uri()}#subdirectory=../../../escaped", True)
+        req.relocate(project.backend)
+
+    options = Namespace(expandvars=False, hashes=False, editable_self=False)
+    options.self = False
+    result = requirements.export(project, [req], options)
+
+    assert "-e ../escaped" in result.splitlines()
+    assert "file://" not in result
+    assert "#subdirectory=" not in result
+
+
+def test_export_editable_subdirectory_keeps_dot_path(project):
+    """A subdirectory that walks back to the project root is ``.``, not ``./.``."""
+    parent = project.root / "packages" / "mono"
+    parent.mkdir(parents=True)
+
+    with cd(project.root):
+        req = parse_requirement(f"pkg-core @ {parent.as_uri()}#subdirectory=../..", True)
+        req.relocate(project.backend)
+
+    options = Namespace(expandvars=False, hashes=False, editable_self=False)
+    options.self = False
+    result = requirements.export(project, [req], options)
+
+    assert "-e ." in result.splitlines()
+    assert "file://" not in result
+    assert "#subdirectory=" not in result
