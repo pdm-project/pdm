@@ -1129,9 +1129,15 @@ class Project:
         if not targets_config:
             return [self.environment.allow_all_spec]
 
+        if not isinstance(targets_config, list):
+            raise PdmUsageError("`tool.pdm.lock.targets` in pyproject.toml must be an array of tables")
         targets: list[EnvSpec] = []
         seen: set[EnvSpec] = set()
         for i, target in enumerate(targets_config):
+            if not isinstance(target, dict):
+                raise PdmUsageError(
+                    f"Invalid lock target at index {i} in pyproject.toml: expected a table, got {target!r}"
+                )
             try:
                 replace_dict: dict[str, Any] = {}
                 if requires_python := target.get("requires-python"):

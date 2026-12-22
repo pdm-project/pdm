@@ -434,6 +434,19 @@ def test_lock_targets_invalid_target_spec(project):
         _ = project.lock_targets
 
 
+@pytest.mark.parametrize(
+    "targets,message",
+    [
+        (["linux"], r"Invalid lock target at index 0 in pyproject\.toml: expected a table, got 'linux'"),
+        ({"platform": "linux"}, r"`tool\.pdm\.lock\.targets` in pyproject\.toml must be an array of tables"),
+    ],
+)
+def test_lock_targets_must_be_array_of_tables(project, targets, message):
+    project.pyproject.settings["lock"] = {"targets": targets}
+    with pytest.raises(PdmUsageError, match=message):
+        _ = project.lock_targets
+
+
 def test_lock_targets_variants_and_deduplication(project):
     project.pyproject.settings["lock"] = {
         "targets": [
