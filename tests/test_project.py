@@ -1027,3 +1027,47 @@ def test_env_credentials_follow_named_global_pypi_source(project, monkeypatch):
     for source in (project.default_source, project.sources[0]):
         assert source.url == url
         assert source.password == "secret"
+
+
+@pytest.mark.parametrize(
+    "value", ["./python", "/opt/python", r"C:\Python\python.exe", "python3", "3..11", "3.11\n3.12"]
+)
+@pytest.mark.parametrize("requires_python", ["", ">=3.10"])
+def test_invalid_python_version_file_is_ignored(project, mocker, monkeypatch, value, requires_python):
+    monkeypatch.delenv("PDM_PYTHON_VERSION", raising=False)
+    project.pyproject.metadata["requires-python"] = requires_python
+    (project.root / ".python-version").write_text(value)
+    find = mocker.patch.object(project, "find_interpreters", return_value=[mocker.sentinel.python])
+    warn = mocker.patch.object(project.core.ui, "warn")
+
+    assert list(project.iter_interpreters()) == [mocker.sentinel.python]
+    find.assert_called_once_with(None, None)
+    assert ".python-version" in warn.call_args.args[0]
+
+
+@pytest.mark.parametrize("version", ["3", "3.11", "3.11.9"])
+def test_python_version_file_accepts_numeric_versions(project, mocker, monkeypatch, version):
+    monkeypatch.delenv("PDM_PYTHON_VERSION", raising=False)
+    project.pyproject.metadata.pop("requires-python", None)
+    (project.root / ".python-version").write_text(f"# Python version\n\n  {version}  \n")
+    find = mocker.patch.object(project, "find_interpreters", return_value=[mocker.sentinel.python])
+
+    list(project.iter_interpreters())
+    find.assert_called_once_with(version, None)
+
+
+def test_python_version_file_respects_explicit_selection(project, mocker, monkeypatch):
+    project.pyproject.metadata.pop("requires-python", None)
+    (project.root / ".python-version").write_text("./python")
+    find = mocker.patch.object(project, "find_interpreters", return_value=[mocker.sentinel.python])
+    warn = mocker.patch.object(project.core.ui, "warn")
+    monkeypatch.setenv("PDM_PYTHON_VERSION", "3.11")
+
+    list(project.iter_interpreters("./explicit-python"))
+    find.assert_called_with("./explicit-python", None)
+    list(project.iter_interpreters())
+    find.assert_called_with("3.11", None)
+    monkeypatch.delenv("PDM_PYTHON_VERSION")
+    list(project.iter_interpreters(respect_version_file=False))
+    find.assert_called_with(None, None)
+    warn.assert_not_called()

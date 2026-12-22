@@ -28,7 +28,9 @@ Alternatively, you can specify the Python interpreter path via `PDM_PYTHON` envi
 !!! tip
     Added in 2.23.0.
 
-If `.python-version` is present in the project root or `PDM_PYTHON_VERSION` env var is set, PDM will use the Python version specified in it. The file or env var should contain a valid Python version string, such as `3.11`.
+When selecting an interpreter, PDM checks `PDM_PYTHON_VERSION` before the project's `.python-version` file.
+The file accepts one numeric Python version such as `3`, `3.11`, or `3.11.9`. Blank lines and lines starting with `#` are ignored.
+To select an interpreter by path, use `pdm use /path/to/python` or set `PDM_PYTHON`.
 
 !!! warning "Using an existing environment"
     If you choose to use an existing environment, such as reusing an environment created by `conda`, please note that PDM will _remove_ dependencies not listed in `pyproject.toml` or `pdm.lock` when running `pdm sync --clean` or `pdm remove`. This may lead to destructive consequences. Therefore, try not to share environment among multiple projects.

@@ -6,6 +6,7 @@ import hashlib
 import itertools
 import operator
 import os
+import re
 import shutil
 import sys
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -967,10 +968,18 @@ class Project:
         from pdm.cli.commands.python import InstallCommand
 
         def read_version_from_version_file(python_version_file: Path) -> str | None:
-            content = python_version_file.read_text().strip()
-            content_lines = [cl for cl in content.splitlines() if not cl.lstrip().startswith("#")]
-
-            return content_lines[0] if len(content_lines) == 1 else None
+            content = python_version_file.read_text(encoding="utf-8", errors="replace")
+            versions = [
+                line.strip() for line in content.splitlines() if line.strip() and not line.lstrip().startswith("#")
+            ]
+            if not versions:
+                return None
+            # find_interpreters also accepts paths and executable names from the CLI.
+            # A project-controlled version file must never select those.
+            if len(versions) != 1 or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", versions[0]):
+                self.core.ui.warn("Ignoring .python-version: expected a single numeric Python version, such as 3.11.")
+                return None
+            return versions[0]
 
         version_file = self.root.joinpath(".python-version")
         found = False
