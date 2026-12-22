@@ -333,6 +333,17 @@ class Config(MutableMapping[str, str]):
         self._file_data.clear()
         self._file_data.update(new_data)
 
+    @classmethod
+    def filter_project_source(cls, source: Mapping[str, Any]) -> dict[str, Any]:
+        """Apply the flat pypi settings' global-only policy to named project indexes."""
+        result = dict(source)
+        for key in source:
+            item = cls._config_map.get(f"{SOURCE}.{key}")
+            if item is not None and item.global_only:
+                ui.warn(f"Index setting '{key}' is ignored, it can only be set globally.")
+                del result[key]
+        return result
+
     def _load_file(self) -> dict[str, Any]:
         data = load_config(self.config_file)
         if self.is_project:
@@ -343,6 +354,8 @@ class Config(MutableMapping[str, str]):
                 if item is not None and item.global_only:
                     ui.warn(f"Config item '{key}' in {self.config_file} is ignored, it can only be set globally.")
                     del data[key]
+                elif key.startswith(f"{SOURCE}.") and isinstance(data[key], dict):
+                    data[key] = self.filter_project_source(data[key])
         return data
 
     def load_theme(self) -> rich.theme.Theme:
@@ -418,6 +431,10 @@ class Config(MutableMapping[str, str]):
         if parts[0] in (REPOSITORY, SOURCE) and key not in self._config_map:
             if len(parts) < 3:
                 raise PdmUsageError(f"Set {parts[0]} config with [success]{parts[0]}.{{name}}.{{attr}}")
+            if self.is_project and parts[0] == SOURCE:
+                item = self._config_map.get(f"{SOURCE}.{parts[2]}")
+                if item is not None and item.global_only:
+                    raise ValueError(f"Config item '{key}' is not allowed to set in project config.")
             index_key = ".".join(parts[:2])
             username = self._data.get(index_key, {}).get("username")  # type: ignore[call-overload]
             service = f"pdm-{index_key.replace('.', '-')}"

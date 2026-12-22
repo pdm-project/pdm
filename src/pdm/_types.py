@@ -14,7 +14,7 @@ def _normalize_pattern(pattern: str) -> str:
     return re.sub(r"[^A-Za-z0-9?*\[\]-]+", "-", pattern).lower()
 
 
-def _source_urls_match(left: str, right: str) -> bool:
+def source_urls_match(left: str, right: str) -> bool:
     from urllib.parse import quote, urlsplit
 
     if left == right:
@@ -94,7 +94,7 @@ class RepositoryConfig:
         self._allow_keyring = False
         if other is None:
             return False
-        if other.url and (self.url is None or _source_urls_match(self.url, other.url)):
+        if other.url and (self.url is None or source_urls_match(self.url, other.url)):
             self._allow_keyring = True
         else:
             other = dc.replace(other, username=None, password=None, client_cert=None, client_key=None)

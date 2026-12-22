@@ -204,6 +204,8 @@ pdm config pypi.ca_certs /path/to/ca_bundle.pem
 pdm config repository.pypi.ca_certs /path/to/ca_bundle.pem
 ```
 
+For indexes, set `ca_certs`, `client_cert`, and `client_key` in the global configuration. PDM ignores these fields in project-level index definitions in `pdm.toml` and `pyproject.toml`.
+
 Besides, it is possible to use the system trust store, instead of the bundled certifi certificates for verifying HTTPS certificates. This approach will typically support corporate proxy certificates without additional configuration.
 
 To use `truststore`, you need Python 3.10 or newer and install `truststore` into the same environment as PDM:
@@ -219,6 +221,9 @@ In addition, CA certificates specified by env vars `REQUESTS_CA_BUNDLE` and `CUR
 Index configurations are merged with the `name` field of `[[tool.pdm.source]]` table or `pypi.<name>` key in the config file.
 To use global credentials or a password saved in keyring by index name, the global index URL must match the project index URL. PDM accepts equivalent percent encodings, host name casing, default ports, and an optional trailing slash. An encoded slash (`%2F`) remains distinct from a path separator.
 If the project specifies only the index name, PDM uses the globally configured URL and credentials.
+
+For the `pypi` index, PDM uses `PDM_PYPI_USERNAME` and `PDM_PYPI_PASSWORD` only when the index URL matches `PDM_PYPI_URL` or, if unset, the global index URL. If your CI uses a private index defined only in the project, set `PDM_PYPI_URL` alongside the credentials.
+
 For example, if you have the following configuration:
 
 ```toml

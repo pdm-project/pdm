@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 import tomlkit
 from dep_logic.tags import Implementation, PlatformError
 
-from pdm._types import RepositoryConfig
+from pdm._types import RepositoryConfig, source_urls_match
 from pdm.exceptions import NoPythonVersion, PdmUsageError, ProjectError
 from pdm.models.backends import DEFAULT_BACKEND, BuildBackend, get_backend_by_spec
 from pdm.models.caches import PackageCache
@@ -580,8 +580,30 @@ class Project:
     @property
     def default_source(self) -> RepositoryConfig:
         """Get the default source from the pypi setting"""
+        stored = self._global_sources()["pypi"]
+        source = self._project_pypi_source(stored)
+        source.merge_global_source(stored)
+        return source
+
+    def _global_sources(self) -> dict[str, RepositoryConfig]:
+        stored = {source.name: source for source in self.global_config.iter_sources()}
+        flat_pypi = self._pypi_source(self.global_config)
+        if "pypi" in stored:
+            stored["pypi"].merge_global_source(flat_pypi)
+        else:
+            stored["pypi"] = flat_pypi
+        return stored
+
+    def _project_pypi_source(self, stored: RepositoryConfig, url: str | None = None) -> RepositoryConfig:
         source = self._pypi_source(self.project_config)
-        source.merge_global_source(self._pypi_source(self.global_config))
+        # Config overlays environment variables on the project file. Only the
+        # environment or global settings can select the destination for those secrets.
+        trusted_url = self.project_config.env_map.get("pypi.url", stored.url)
+        target = url or source.url or stored.url
+        if not trusted_url or not target or not source_urls_match(target, trusted_url):
+            local = self.project_config.self_data
+            source.username = local.get("pypi.username")
+            source.password = local.get("pypi.password")
         return source
 
     @staticmethod
@@ -605,7 +627,7 @@ class Project:
     def get_sources(self, expand_env: bool = True, include_stored: bool = False) -> list[RepositoryConfig]:
         result: dict[str, RepositoryConfig] = {}
         for source in self.pyproject.settings.get("source", []):
-            result[source["name"]] = RepositoryConfig(**source, config_prefix="pypi")
+            result[source["name"]] = RepositoryConfig(**Config.filter_project_source(source), config_prefix="pypi")
 
         for source in self.project_config.iter_sources():
             if source.name in result:
@@ -613,17 +635,12 @@ class Project:
             elif include_stored:
                 result[source.name] = source
 
+        stored = self._global_sources()
         if "pypi" in result:
-            result["pypi"].passive_update(self._pypi_source(self.project_config))
+            result["pypi"].passive_update(self._project_pypi_source(stored["pypi"], result["pypi"].url))
         elif include_stored:
-            result = {"pypi": self._pypi_source(self.project_config), **result}
+            result = {"pypi": self._project_pypi_source(stored["pypi"]), **result}
 
-        stored = {source.name: source for source in self.global_config.iter_sources()}
-        flat_pypi = self._pypi_source(self.global_config)
-        if "pypi" in stored:
-            stored["pypi"].merge_global_source(flat_pypi)
-        else:
-            stored["pypi"] = flat_pypi
         for name, source in result.items():
             source.merge_global_source(stored.pop(name, None))
         if include_stored:

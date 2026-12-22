@@ -311,3 +311,9 @@ def test_project_config_ignores_global_only_items(project, monkeypatch):
     assert "cache_dir" not in project.project_config.self_data
     assert project.config["cache_dir"] == project.global_config["cache_dir"]
     assert project.root / "repo-cache" not in project.project_plugins_dir.parents
+
+
+@pytest.mark.parametrize("key", ["ca_certs", "client_cert", "client_key"])
+def test_project_config_rejects_named_index_tls_settings(project, key):
+    with pytest.raises(ValueError, match="not allowed"):
+        project.project_config[f"pypi.private.{key}"] = "local.pem"

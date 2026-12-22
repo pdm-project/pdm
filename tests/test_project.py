@@ -960,3 +960,70 @@ def test_named_global_pypi_source_uses_matching_flat_credentials(project):
     (source,) = project.get_sources()
     assert source.url == "https://private.example.org/simple"
     assert source.password == "secret"
+
+
+@pytest.mark.parametrize("name", ["pypi", "private"])
+@pytest.mark.parametrize("origin", ["pyproject.toml", "pdm.toml"])
+def test_project_source_ignores_tls_paths(project, name, origin):
+    url = "https://example.org/simple"
+    fields = {"ca_certs": "ca.pem", "client_cert": "client.pem", "client_key": "client.key"}
+    if origin == "pyproject.toml":
+        project.pyproject.settings["source"] = [{"name": name, "url": url, **fields}]
+    else:
+        project.root.joinpath(origin).write_text(
+            f'[pypi.{name}]\nurl = "{url}"\n' + "".join(f'{k} = "{v}"\n' for k, v in fields.items())
+        )
+        project.project_config.reload()
+    source = next(s for s in project.sources if s.name == name)
+    assert source.url == url
+    assert source.ca_certs is source.client_cert is source.client_key is None
+    project.global_config[f"pypi.{name}.url"] = url
+    for key in fields:
+        project.global_config[f"pypi.{name}.{key}"] = f"global-{key}"
+    source = next(s for s in project.sources if s.name == name)
+    for key in fields:
+        assert getattr(source, key) == f"global-{key}"
+
+
+@pytest.mark.parametrize("origin", ["pyproject.toml", "pdm.toml", "named"])
+@pytest.mark.parametrize("matches", [True, False])
+def test_pypi_env_credentials_require_trusted_url(project, monkeypatch, origin, matches):
+    trusted = "https://private.example.org/simple"
+    url = trusted + "/" if matches else "https://other.example.org/simple"
+    project.global_config["pypi.url"] = trusted
+    if origin == "pyproject.toml":
+        project.pyproject.settings["source"] = [{"name": "pypi", "url": url}]
+    elif origin == "named":
+        project.project_config["pypi.pypi.url"] = url
+    else:
+        project.project_config["pypi.url"] = url
+    monkeypatch.delenv("PDM_PYPI_URL", raising=False)
+    monkeypatch.setenv("PDM_PYPI_USERNAME", "user")
+    monkeypatch.setenv("PDM_PYPI_PASSWORD", "secret")
+    sources = project.sources
+    if origin == "pdm.toml":
+        sources.append(project.default_source)
+    for source in sources:
+        assert source.url == url
+        assert (source.username, source.password) == (("user", "secret") if matches else (None, None))
+
+
+def test_pypi_env_credentials_follow_env_url_only(project, monkeypatch):
+    url = "https://private.example.org/simple"
+    monkeypatch.setenv("PDM_PYPI_URL", url)
+    monkeypatch.setenv("PDM_PYPI_USERNAME", "user")
+    monkeypatch.setenv("PDM_PYPI_PASSWORD", "secret")
+    assert project.default_source.password == "secret"
+    assert project.sources[0].password == "secret"
+    project.pyproject.settings["source"] = [{"name": "pypi", "url": project.global_config["pypi.url"]}]
+    assert project.sources[0].username is project.sources[0].password is None
+
+
+def test_env_credentials_follow_named_global_pypi_source(project, monkeypatch):
+    url = "https://private.example.org/simple"
+    project.global_config["pypi.pypi.url"] = url
+    monkeypatch.delenv("PDM_PYPI_URL", raising=False)
+    monkeypatch.setenv("PDM_PYPI_PASSWORD", "secret")
+    for source in (project.default_source, project.sources[0]):
+        assert source.url == url
+        assert source.password == "secret"
