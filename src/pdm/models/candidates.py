@@ -34,6 +34,7 @@ from pdm.utils import (
     comparable_version,
     convert_hashes,
     filtered_sources,
+    get_file_hash,
     get_rev_from_url,
     normalize_name,
     url_without_fragments,
@@ -344,6 +345,7 @@ class PreparedCandidate:
         self.link = self._replace_url_vars(self.candidate.link)
 
         self._cached: Path | None = None
+        self._source_hash: str | None = None
         self._source_dir: Path | None = None
         self._unpacked_dir: Path | None = None
         self._metadata_dir: str | None = None
@@ -452,6 +454,11 @@ class PreparedCandidate:
         :param allow_all: If true, don't validate the wheel tag nor hashes
         :param unpack: Whether to download and unpack the link if it's not local
         """
+        # Metadata preparation may have reused an unverified wheel or unpacked
+        # without checking hashes. Never carry that state into a locked build.
+        if not allow_all and self._is_locked_sdist() and self._source_hash not in self._allowed_hashes():
+            self._cached = self._source_dir = self._unpacked_dir = None
+            self._metadata_dir = self._source_hash = None
         if self._cached and self._cached.is_file() and self._wheel_compatible(self._cached.name, allow_all):
             return
         if self._cached and not self._cached.is_file():
@@ -492,17 +499,26 @@ class PreparedCandidate:
             hash_options = convert_hashes(self.candidate.hashes)
         assert self.link is not None
         with self.environment.get_finder() as finder, TemporaryDirectory(prefix="pdm-download-") as tmpdir:
-            build_dir = self._get_build_dir()
+            # A URL-keyed source tree can contain files left over from another archive.
+            verify_source = bool(hash_options) and self._is_locked_sdist()
+            if verify_source:
+                build_dir = self.environment.project.core.create_temp_dir(prefix="pdm-build-")
+            else:
+                build_dir = self._get_build_dir()
             if self.link.is_wheel:
                 download_dir = build_dir
             else:
                 download_dir = tmpdir
             link = self.link
-            if (
-                isinstance(link, _LinkWithFilename)
-                and link.filename_override is not None
-                and link.is_file
-                and link.file_path.name != link.filename
+            # Keep a private copy so validation, extraction and identification
+            # all use the same bytes even if the local archive is replaced.
+            if link.is_file and (
+                verify_source
+                or (
+                    isinstance(link, _LinkWithFilename)
+                    and link.filename_override is not None
+                    and link.file_path.name != link.filename
+                )
             ):
                 # Unearth uses the physical basename for local wheels and archive
                 # decompression. Stage under the logical name, keeping the source
@@ -522,6 +538,20 @@ class PreparedCandidate:
                 download_reporter=self.reporter.report_download,
                 unpack_reporter=self.reporter.report_unpack,
             )
+            self._source_hash = None
+            if verify_source and hash_options:
+                # Unearth validated at least one digest. Identify which one when
+                # the lock contains multiple artifacts for the same package.
+                allowed = self._allowed_hashes()
+                if len(allowed) == 1:
+                    self._source_hash = allowed[0]
+                else:
+                    archive = Path(download_dir) / link.filename
+                    for algorithm, values in hash_options.items():
+                        digest = get_file_hash(archive, algorithm)
+                        if digest in values:
+                            self._source_hash = f"{algorithm}:{digest}"
+                            break
         if self.link.is_wheel:
             self._cached = result
         else:
@@ -696,15 +726,34 @@ class PreparedCandidate:
             return _egg_info_re.search(link.filename) is not None
         return False
 
+    def _is_locked_sdist(self) -> bool:
+        return bool(
+            self.candidate.hashes
+            and self.link
+            and not self.link.is_wheel
+            and not self.link.is_vcs
+            and not (self.link.is_file and self.link.file_path.is_dir())
+        )
+
+    def _allowed_hashes(self) -> list[str]:
+        return [f"{name}:{value}" for name, values in convert_hashes(self.candidate.hashes).items() for value in values]
+
     def _get_build_cache(self) -> Path | None:
         if not self.environment.project.core.state.enable_cache:
             return None
         wheel_cache = self.environment.project.make_wheel_cache()
         assert self.candidate.link
-        cache_entry = wheel_cache.get(self.candidate.link, self.candidate.name, self.environment.spec)
-        if cache_entry is not None:
-            termui.logger.info("Using cached wheel: %s", cache_entry)
-        return cache_entry
+        if self.candidate.hashes and self.link and self.link.is_wheel:
+            return None
+        hashes: list[str | None] = [None]
+        if self._is_locked_sdist():
+            hashes = [*self._allowed_hashes()]
+        for source_hash in hashes:
+            cache_entry = wheel_cache.get(self.candidate.link, self.candidate.name, self.environment.spec, source_hash)
+            if cache_entry is not None:
+                termui.logger.info("Using cached wheel: %s", cache_entry)
+                return cache_entry
+        return None
 
     def _get_build_dir(self) -> str:
         assert self.link is not None
@@ -744,8 +793,14 @@ class PreparedCandidate:
     def _get_wheel_dir(self) -> str:
         assert self.candidate.link
         wheel_cache = self.environment.project.make_wheel_cache()
+        if self._is_locked_sdist() and self._source_hash not in self._allowed_hashes():
+            return self.environment.project.core.create_temp_dir(prefix="pdm-wheel-")
         if self.should_cache():
             termui.logger.info("Saving wheel to cache: %s", self.candidate.link)
-            return wheel_cache.get_path_for_link(self.candidate.link, self.environment.spec).as_posix()
+            return wheel_cache.get_path_for_link(
+                self.candidate.link, self.environment.spec, self._source_hash
+            ).as_posix()
         else:
-            return wheel_cache.get_ephemeral_path_for_link(self.candidate.link, self.environment.spec).as_posix()
+            return wheel_cache.get_ephemeral_path_for_link(
+                self.candidate.link, self.environment.spec, self._source_hash
+            ).as_posix()

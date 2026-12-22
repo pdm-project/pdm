@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from argparse import Namespace
@@ -7,6 +8,7 @@ from urllib.parse import quote
 
 import pytest
 from unearth import Link
+from unearth.errors import HashMismatchError
 
 from pdm.exceptions import CandidateInfoNotFound, RequirementError
 from pdm.formats.requirements import convert
@@ -561,3 +563,48 @@ def test_build_recovers_from_missing_cached_wheel(project, tmp_path, mocker):
     builder.assert_called_once()
     assert wheel == built_wheel
     assert prepared._cached == built_wheel
+
+
+@pytest.mark.usefixtures("local_finder")
+@pytest.mark.parametrize("persistent", [True, False])
+def test_locked_sdist_cache_tracks_verified_archive(project, mocker, persistent):
+    archive = FIXTURES / "artifacts/demo-0.0.1.tar.gz"
+    wheel = FIXTURES / "artifacts/demo-0.0.1-py2.py3-none-any.whl"
+    req = parse_requirement(f"demo @ {archive.as_uri()}")
+    good = {"hash": "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()}
+    bad = {"hash": "sha256:" + "0" * 64}
+
+    def prepare(*hashes):
+        candidate = Candidate(req)
+        candidate.hashes = list(hashes)
+        return candidate.prepare(project.environment)
+
+    prepared = prepare(bad, good)
+    mocker.patch.object(prepared, "should_cache", return_value=persistent)
+    builder = mocker.patch("pdm.builders.WheelBuilder.build", side_effect=lambda dest, **kw: shutil.copy2(wheel, dest))
+    built = prepared.build()
+    assert is_path_relative_to(built, project.cache_dir) == persistent
+    with pytest.raises(HashMismatchError):
+        prepare(bad).build()
+    downloader = mocker.patch("unearth.finder.unpack_link")
+    assert prepare(good).build() == built
+    downloader.assert_not_called()
+    builder.assert_called_once()
+
+
+@pytest.mark.usefixtures("local_finder")
+@pytest.mark.parametrize("legacy_cache", [True, False])
+def test_locked_sdist_revalidates_after_metadata(project, legacy_cache):
+    archive = FIXTURES / "artifacts/demo-0.0.1.tar.gz"
+    link = Link(f"{archive.as_uri()}#sha256={'0' * 64}" if legacy_cache else archive.as_uri())
+    candidate = Candidate(parse_requirement("demo"), link=link)
+    if legacy_cache:
+        path = project.make_wheel_cache().get_path_for_link(link, project.environment.spec)
+        path.mkdir(parents=True)
+        shutil.copy2(FIXTURES / "artifacts/demo-0.0.1-py2.py3-none-any.whl", path)
+    prepared = candidate.prepare(project.environment)
+    assert prepared.metadata.version == "0.0.1"
+    assert (prepared._cached is not None) == legacy_cache
+    candidate.hashes = [{"hash": "sha256:" + "0" * 64}]
+    with pytest.raises(HashMismatchError):
+        prepared.build()

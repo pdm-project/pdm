@@ -207,7 +207,7 @@ class WheelCache:
             if candidate.name.endswith(".whl"):
                 yield candidate
 
-    def _get_path_parts(self, link: Link, env_spec: EnvSpec) -> tuple[str, ...]:
+    def _get_path_parts(self, link: Link, env_spec: EnvSpec, source_hash: str | None = None) -> tuple[str, ...]:
         hash_key = {
             "url": link.url_without_fragment,
             # target env participates in the hash key to handle the some cases
@@ -217,30 +217,37 @@ class WheelCache:
         }
         if link.subdirectory:
             hash_key["subdirectory"] = link.subdirectory
-        if link.hash and link.hash_name:
+        if source_hash is not None:
+            # Separate verified builds from legacy entries, even for URLs with hash fragments.
+            hash_key["source_hash"] = source_hash
+        elif link.hash and link.hash_name:
             hash_key[link.hash_name] = link.hash
         hashed = hashlib.sha224(
             json.dumps(hash_key, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
         ).hexdigest()
         return (hashed[:2], hashed[2:4], hashed[4:6], hashed[6:])
 
-    def get_path_for_link(self, link: Link, env_spec: EnvSpec) -> Path:
-        parts = self._get_path_parts(link, env_spec)
+    def get_path_for_link(self, link: Link, env_spec: EnvSpec, source_hash: str | None = None) -> Path:
+        parts = self._get_path_parts(link, env_spec, source_hash)
         return self.directory.joinpath(*parts)
 
-    def get_ephemeral_path_for_link(self, link: Link, env_spec: EnvSpec) -> Path:
-        parts = self._get_path_parts(link, env_spec)
+    def get_ephemeral_path_for_link(self, link: Link, env_spec: EnvSpec, source_hash: str | None = None) -> Path:
+        parts = self._get_path_parts(link, env_spec, source_hash)
         return self.ephemeral_directory.joinpath(*parts)
 
-    def get(self, link: Link, project_name: str | None, env_spec: EnvSpec) -> Path | None:
+    def get(
+        self, link: Link, project_name: str | None, env_spec: EnvSpec, source_hash: str | None = None
+    ) -> Path | None:
         if not project_name:
             return None
         canonical_name = canonicalize_name(project_name)
 
-        candidate = self._get_from_path(self.get_path_for_link(link, env_spec), canonical_name, env_spec)
+        candidate = self._get_from_path(self.get_path_for_link(link, env_spec, source_hash), canonical_name, env_spec)
         if candidate is not None:
             return candidate
-        return self._get_from_path(self.get_ephemeral_path_for_link(link, env_spec), canonical_name, env_spec)
+        return self._get_from_path(
+            self.get_ephemeral_path_for_link(link, env_spec, source_hash), canonical_name, env_spec
+        )
 
     def _get_from_path(self, path: Path, canonical_name: str, env_spec: EnvSpec) -> Path | None:
         max_compatible_candidate: tuple[tuple[int, ...], Path | None] = ((-1, -1, -1, -1), None)
