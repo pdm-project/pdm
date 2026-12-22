@@ -45,6 +45,42 @@ if TYPE_CHECKING:
 
 COMMANDS_MODULE_PATH = importlib.import_module("pdm.cli.commands").__path__
 WORKSPACE_ROOT_ONLY_COMMANDS = frozenset({"info", "install", "lock", "outdated", "sync"})
+# Exclude host management and publishing: a project must not choose the
+# upload destination for credentials supplied by the user.
+PROJECT_OPTION_COMMANDS = frozenset(
+    {
+        "add",
+        "build",
+        "export",
+        "fix",
+        "import",
+        "info",
+        "init",
+        "install",
+        "list",
+        "lock",
+        "outdated",
+        "remove",
+        "run",
+        "show",
+        "sync",
+        "update",
+    }
+)
+
+
+class _CommandAction(argparse._SubParsersAction):
+    """Record the top-level command and its argument count before parsing nested commands."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        namespace.command_args = (values[0], len(values) - 1)
+        super().__call__(parser, namespace, values, option_string)
 
 
 @dc.dataclass
@@ -114,7 +150,9 @@ class Core:
         pep582_option.add_to_parser(self.parser)
         non_interactive_option.add_to_parser(self.parser)
 
-        self.subparsers = self.parser.add_subparsers(parser_class=ArgumentParser, title="commands", metavar="")
+        self.subparsers = self.parser.add_subparsers(
+            parser_class=ArgumentParser, title="commands", metavar="", action=_CommandAction
+        )
         for _, name, _ in pkgutil.iter_modules(COMMANDS_MODULE_PATH):
             module = importlib.import_module(f"pdm.cli.commands.{name}", __name__)
             try:
@@ -229,18 +267,19 @@ class Core:
                 return i, arg
         return -1, ""
 
-    def _inject_cli_args(self, project: Project, args: list[str]) -> bool:
-        if project.is_global:
+    def _inject_cli_args(self, project: Project, args: list[str], command: str, arg_count: int) -> bool:
+        # Nested commands like "python install" can share a name with a project command.
+        if project.is_global or command not in PROJECT_OPTION_COMMANDS:
             return False
         try:
             config = project.pyproject.settings.get("options", {})
         except tomlkit.exceptions.TOMLKitError as e:  # pragma: no cover
             self.ui.error(f"Failed to parse pyproject.toml: {e}")
             config = {}
-        (pos, command) = self.get_command(args)
-        if command and command in config:
-            # add args after the command
-            args[pos + 1 : pos + 1] = list(config[command])
+        if command in config:
+            # A global option value can have the same spelling as the command.
+            pos = len(args) - arg_count
+            args[pos:pos] = list(config[command])
             return True
         return False
 
@@ -278,7 +317,7 @@ class Core:
             self.parser.error(message)
 
         # Inject CLI args from pyproject.toml if exists
-        if self._inject_cli_args(project, args):
+        if hasattr(options, "command_args") and self._inject_cli_args(project, args, *options.command_args):
             # Re-parse the arguments after injection
             options = self.parser.parse_args(args)
 

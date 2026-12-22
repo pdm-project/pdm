@@ -419,3 +419,29 @@ def test_truncated_log_on_failure(pdm, project, tmp_path, monkeypatch):
     log_file = next((tmp_path / "logs").glob("pdm-lock-*.log"))
     assert log_file.stat().st_size < 200
     assert "[truncated]" in log_file.read_text()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["config"],
+        ["publish"],
+        ["self", "list"],
+        ["plugin", "list"],
+        ["python", "list"],
+        ["py", "list"],
+        ["cache", "info"],
+        ["venv", "list"],
+        ["use", "3.11"],
+        ["--conf", "install", "config"],
+        ["-vc", "install", "cache", "info"],
+    ],
+)
+def test_host_commands_ignore_project_options(project, pdm, mocker, args):
+    project.pyproject.settings["options"] = {arg: ["--unexpected"] for arg in args if not arg.startswith("-")}
+    handle = mocker.patch("pdm.core.Core.handle")
+    original = args.copy()
+    result = pdm(args, obj=project)
+    assert result.exit_code == 0, result.stderr
+    handle.assert_called_once()
+    assert args == original

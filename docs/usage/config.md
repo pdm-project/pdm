@@ -352,12 +352,15 @@ excludes = ["requests"]
 
 With this config, `requests` will not be locked in the lockfile, and its dependencies such as `urllib3` and `idna` will also not show up in the resolution result, if not depended on by other packages. The installer will not be able to pick them up either.
 
-## Passing constant arguments to every pdm invocation
+## Setting default arguments for project commands
 
 !!! tip
     Added in 2.7.0.
 
-You can add extra options passed to individual pdm commands by `tool.pdm.options` configuration:
+Use `[tool.pdm.options]` to set default arguments for `add`, `build`, `export`, `fix`, `import`,
+`info`, `init`, `install`, `list`, `lock`, `outdated`, `remove`, `run`, `show`, `sync`, and `update`.
+PDM ignores these defaults for global projects and all other commands, including `config`, `self`, `publish`,
+`python`, `cache`, `use`, and `venv`.
 
 ```toml
 [tool.pdm.options]

@@ -574,14 +574,15 @@ def test_configured_source_overwriting(project):
     assert custom_source.password == "bar"
 
 
-def test_invoke_pdm_adding_configured_args(project, pdm, mocker):
+def test_invoke_pdm_adding_configured_args(project, pdm, mocker, core):
     project.pyproject.settings["options"] = {
         "install": ["--no-self", "--no-editable"],
         "add": ["--no-isolation"],
         "lock": ["--platform=linux"],
     }
     project.pyproject.write()
-    parser = mocker.patch("argparse.ArgumentParser.parse_args")
+    mocker.patch.object(core, "handle")
+    parser = mocker.spy(core.parser, "parse_args")
     pdm(["add", "requests"], obj=project)
     parser.assert_called_with(["add", "--no-isolation", "requests"])
     pdm(["install", "--check"], obj=project)
@@ -590,6 +591,8 @@ def test_invoke_pdm_adding_configured_args(project, pdm, mocker):
     parser.assert_called_with(["lock", "--platform=linux", "--lockfile", "pdm.2.lock"])
     pdm(["-c", "/dev/null", "lock"], obj=project)
     parser.assert_called_with(["-c", "/dev/null", "lock", "--platform=linux"])
+    pdm(["--conf", "install", "install"], obj=project)
+    parser.assert_called_with(["--conf", "install", "install", "--no-self", "--no-editable"])
     pdm(["--verbose", "add", "requests"], obj=project)
     parser.assert_called_with(["--verbose", "add", "--no-isolation", "requests"])
 
