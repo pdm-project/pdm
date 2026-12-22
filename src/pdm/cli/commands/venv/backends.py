@@ -82,6 +82,12 @@ class Backend(abc.ABC):
             raise VirtualenvCreateError(e) from None
 
     def _ensure_clean(self, location: Path, force: bool = False) -> None:
+        if location.is_symlink():
+            if not force:
+                raise VirtualenvCreateError(f"The location {location} is a symlink, add --force to replace it.")
+            self.project.core.ui.info(f"Removing existing symlink {location}", verbosity=termui.Verbosity.DETAIL)
+            location.unlink()
+            return
         if not location.exists():
             return
         if location.is_dir() and not any(location.iterdir()):

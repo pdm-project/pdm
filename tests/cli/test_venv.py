@@ -60,6 +60,39 @@ if loaded:
     assert result.returncode == 0, result.stdout or result.stderr
 
 
+@pytest.mark.parametrize("target_kind", ["populated", "empty", "dangling"])
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.usefixtures("fake_create")
+def test_venv_create_at_symlink(project, tmp_path, target_kind, force):
+    target = tmp_path / "target"
+    if target_kind != "dangling":
+        target.mkdir()
+    if target_kind == "populated":
+        (target / "keep").write_text("original")
+    location = project.root / ".venv"
+    try:
+        location.symlink_to(target, target_is_directory=True)
+    except OSError as e:
+        pytest.skip(f"Cannot create directory symlink: {e}")
+
+    backend = backends.VenvBackend(project, None)
+    if force:
+        backend.create(in_project=True, force=True)
+        assert location.is_dir() and not location.is_symlink()
+    else:
+        with pytest.raises(backends.VirtualenvCreateError, match="--force"):
+            backend.create(in_project=True)
+        assert location.is_symlink()
+
+    if target_kind == "dangling":
+        assert not target.exists()
+    elif target_kind == "empty":
+        assert not any(target.iterdir())
+    else:
+        assert list(target.iterdir()) == [target / "keep"]
+        assert (target / "keep").read_text() == "original"
+
+
 @pytest.mark.usefixtures("fake_create")
 def test_venv_create(pdm, project):
     project._saved_python = None
