@@ -353,3 +353,59 @@ def test_repository_get_token_misconfigured_github(project, monkeypatch, capsys,
         Repository(project, config=config)
     captured = capsys.readouterr()
     assert "Unable to detect OIDC token for CI platform:" in captured.err
+
+
+@pytest.mark.parametrize("credentials", ["config", "keyring", "env"])
+@pytest.mark.parametrize("url", [None, "https://UPLOAD.pypi.org/legacy", "https://other.org/legacy/"])
+def test_publish_credentials_require_matching_repository_url(project, mocker, monkeypatch, credentials, url):
+    init = mocker.patch.object(Repository, "__init__", return_value=None)
+    lookup = mocker.patch("pdm.models.auth.keyring.get_auth_info", return_value=("user", "secret"))
+    if credentials == "env":
+        monkeypatch.setenv("PDM_PUBLISH_USERNAME", "user")
+        monkeypatch.setenv("PDM_PUBLISH_PASSWORD", "secret")
+    else:
+        project.global_config["repository.pypi.username"] = "user"
+        if credentials == "config":
+            mocker.patch("pdm.models.auth.keyring.save_auth_info", return_value=False)
+            project.global_config["repository.pypi.password"] = "secret"
+    project.project_config["repository.pypi.verify_ssl"] = True
+    if url:
+        project.project_config["repository.pypi.url"] = url
+
+    options = Namespace(repository="pypi", username=None, password=None, ca_certs=None, verify_ssl=None)
+    PublishCommand.get_repository(project, options)
+    config = init.call_args.args[1]
+    assert config.url == (url or "https://upload.pypi.org/legacy/")
+    if url == "https://other.org/legacy/":
+        assert config.username is config.password is None
+        lookup.assert_not_called()
+    else:
+        assert (config.username, config.password) == ("user", "secret")
+        if credentials == "keyring":
+            lookup.assert_called_once_with("pdm-repository-pypi", "user")
+
+
+def test_publish_project_only_repository_skips_named_keyring(project, mocker):
+    init = mocker.patch.object(Repository, "__init__", return_value=None)
+    lookup = mocker.patch("pdm.models.auth.keyring.get_auth_info")
+    project.project_config["repository.private.url"] = "https://other.org/upload"
+    options = Namespace(repository="private", username=None, password=None, ca_certs=None, verify_ssl=None)
+    PublishCommand.get_repository(project, options)
+    assert init.call_args.args[1].password is None
+    lookup.assert_not_called()
+
+
+@pytest.mark.parametrize("known_url", [True, False])
+def test_publish_explicit_url_uses_global_keyring_name(project, mocker, known_url):
+    mocker.patch.object(Repository, "__init__", return_value=None)
+    lookup = mocker.patch("pdm.models.auth.keyring.get_auth_info", return_value=None)
+    url = "https://example.org/upload"
+    project.project_config["repository.pypi.url"] = url
+    if known_url:
+        project.global_config["repository.private.url"] = url
+    options = Namespace(repository=url, username=None, password=None, ca_certs=None, verify_ssl=None)
+    PublishCommand.get_repository(project, options)
+    if known_url:
+        lookup.assert_called_once_with("pdm-repository-private", None)
+    else:
+        lookup.assert_not_called()

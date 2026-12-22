@@ -217,7 +217,8 @@ In addition, CA certificates specified by env vars `REQUESTS_CA_BUNDLE` and `CUR
 ### Index configuration merging
 
 Index configurations are merged with the `name` field of `[[tool.pdm.source]]` table or `pypi.<name>` key in the config file.
-This enables you to store the url and credentials separately, to avoid secrets being exposed in the source control.
+To use global credentials or a password saved in keyring by index name, the global index URL must match the project index URL. PDM accepts equivalent percent encodings, host name casing, default ports, and an optional trailing slash. An encoded slash (`%2F`) remains distinct from a path separator.
+If the project specifies only the index name, PDM uses the globally configured URL and credentials.
 For example, if you have the following configuration:
 
 ```toml
@@ -229,6 +230,7 @@ url = "https://private.pypi.org/simple"
 You can store the credentials in the config file:
 
 ```bash
+pdm config pypi.private.url "https://private.pypi.org/simple"
 pdm config pypi.private.username "foo"
 pdm config pypi.private.password "bar"
 ```
@@ -276,6 +278,8 @@ username = "frostming"
 password = "<secret>"
 ca_certs = "/path/to/custom-cacerts.pem"
 ```
+
+If a project defines a named upload repository, its URL must match the global URL for PDM to use global credentials, name-based keyring entries, or credentials from environment variables. For a project-only repository, specify the upload URL directly with `--repository` or `PDM_PUBLISH_REPO` to use environment credentials.
 
 Alternatively, these credentials can be provided with env vars:
 

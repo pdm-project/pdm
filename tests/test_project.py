@@ -832,3 +832,128 @@ def test_saved_python_refuses_symlinked_pdm_python(project):
     # The symlink target outside .pdm-python is left untouched.
     assert real.read_text() == "untouched"
     assert link.is_symlink()
+
+
+@pytest.mark.parametrize("name", ["pypi", "private"])
+@pytest.mark.parametrize(
+    "stored_url", [None, "https://example.org/other", "http://example.org/simple", "https://example.org/simple"]
+)
+def test_project_source_credentials_require_matching_url(project, mocker, name, stored_url):
+    url = "https://example.org/simple"
+    prefix = "pypi" if name == "pypi" else f"pypi.{name}"
+    project.pyproject.settings["source"] = [{"name": name, "url": url}]
+    if stored_url:
+        project.global_config[f"{prefix}.url"] = stored_url
+    project.global_config[f"{prefix}.username"] = "user"
+    lookup = mocker.patch("pdm.models.auth.keyring.get_auth_info", return_value=("user", "secret"))
+
+    (source,) = project.get_sources()
+    if stored_url == url:
+        assert source.url_with_credentials.secret == "https://user:secret@example.org/simple"
+        lookup.assert_called_once_with(f"pdm-pypi-{name}", "user")
+    else:
+        assert source.url_with_credentials.secret == url
+        assert source.username is None
+        lookup.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["pypi", "private"])
+def test_local_index_override_does_not_inherit_global_password(project, mocker, name):
+    prefix = "pypi" if name == "pypi" else f"pypi.{name}"
+    mocker.patch("pdm.models.auth.keyring.save_auth_info", return_value=False)
+    project.global_config[f"{prefix}.url"] = "https://example.org/simple"
+    project.global_config[f"{prefix}.username"] = "user"
+    project.global_config[f"{prefix}.password"] = "secret"
+    project.project_config[f"{prefix}.url"] = "https://other.org/simple"
+
+    source = next(source for source in project.sources if source.name == name)
+    assert source.username is source.password is None
+    if name == "pypi":
+        assert project.default_source.password is None
+
+
+def test_project_source_without_global_index_skips_keyring(project, mocker):
+    project.pyproject.settings["source"] = [{"name": "private", "url": "https://example.org/simple"}]
+    lookup = mocker.patch("pdm.models.auth.keyring.get_auth_info", return_value=("user", "secret"))
+    (source,) = project.get_sources()
+    source.populate_keyring_auth()
+    lookup.assert_not_called()
+
+
+def test_project_source_override_sends_no_global_auth(project, httpserver: HTTPServer, mocker):
+    mocker.patch("pdm.models.auth.keyring.save_auth_info", return_value=False)
+    project.global_config.update(
+        {"pypi.extra.url": httpserver.url_for("/private"), "pypi.extra.username": "foo", "pypi.extra.password": "bar"}
+    )
+    project.pyproject.settings["source"] = [{"name": "extra", "url": httpserver.url_for("/simple")}]
+    httpserver.expect_request("/simple/demo").respond_with_data("OK")
+    response = project.environment.session.get(httpserver.url_for("/simple/demo"))
+    assert response.is_success
+    assert "Authorization" not in response.request.headers
+
+
+@pytest.mark.parametrize(
+    "url, stored_url, matches",
+    [
+        (None, "https://example.org/simple", True),
+        ("HTTPS://EXAMPLE.org:443/simple/", "https://example.org/simple", True),
+        ("https://example.org/%73imple", "https://example.org/simple", True),
+        ("https://example.org/项目 team", "https://example.org/%e9%a1%b9%e7%9b%ae%20team", True),
+        ("https://example.org/源", "https://example.org/%E6%BA%90", True),
+        ("https://example.org/a%2fb", "https://example.org/a%2Fb", True),
+        ("https://example.org/a%2Fb", "https://example.org/a/b", False),
+        ("https://example.org/a%252Fb", "https://example.org/a%2Fb", False),
+        ("https://example.org/Simple", "https://example.org/simple", False),
+        ("https://example.org:8443/simple", "https://example.org/simple", False),
+        ("https://example.org/?a=b%26c=d", "https://example.org/?a=b&c=d", False),
+        ("https://example.org@other.org/simple", "https://example.org/simple", False),
+    ],
+)
+def test_source_url_equivalence_for_credentials(project, mocker, url, stored_url, matches):
+    source = {"name": "private"}
+    if url is not None:
+        source["url"] = url
+    project.pyproject.settings["source"] = [source]
+    project.global_config["pypi.private.url"] = stored_url
+    project.global_config["pypi.private.username"] = "user"
+    lookup = mocker.patch("pdm.models.auth.keyring.get_auth_info", return_value=("user", "secret"))
+
+    (index,) = project.get_sources()
+    assert index.username == ("user" if matches else None)
+    index.populate_keyring_auth()
+    assert lookup.called is matches
+    assert index.password == ("secret" if matches else None)
+
+
+@pytest.mark.parametrize("explicit_url", [False, True])
+def test_named_global_pypi_source_takes_precedence(project, mocker, explicit_url):
+    url = "https://private.example.org/simple"
+    source_config = {"name": "pypi"}
+    if explicit_url:
+        source_config["url"] = url
+    project.pyproject.settings["source"] = [source_config]
+    project.global_config["pypi.pypi.url"] = url
+    project.global_config["pypi.pypi.username"] = "private"
+    project.global_config["pypi.password"] = "unrelated"
+    project.global_config["pypi.verify_ssl"] = False
+    lookup = mocker.patch("pdm.models.auth.keyring.get_auth_info", return_value=("private", "secret"))
+
+    (source,) = project.get_sources()
+    assert source.url == url
+    assert source.username == "private"
+    assert source.password is None
+    assert source.verify_ssl is False
+    source.populate_keyring_auth()
+    lookup.assert_called_once_with("pdm-pypi-pypi", "private")
+    assert source.password == "secret"
+
+
+def test_named_global_pypi_source_uses_matching_flat_credentials(project):
+    project.pyproject.settings["source"] = [{"name": "pypi"}]
+    project.global_config["pypi.pypi.url"] = "https://private.example.org/simple"
+    project.global_config["pypi.url"] = "https://private.example.org/simple/"
+    project.global_config["pypi.password"] = "secret"
+
+    (source,) = project.get_sources()
+    assert source.url == "https://private.example.org/simple"
+    assert source.password == "secret"
