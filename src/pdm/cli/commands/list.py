@@ -323,7 +323,8 @@ class Listable:
         self.dist = dist
 
         self.name = dist.metadata.get("Name")
-        self.groups = "|".join(groups)
+        # Sort the groups like the lockfile does, a set has no stable order across runs.
+        self.groups = "|".join(sorted(groups, key=lambda g: (g != "default", g)))
 
         self.version = dist.metadata.get("Version")
         self.version = None if self.version == "UNKNOWN" else self.version
