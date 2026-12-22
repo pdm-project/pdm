@@ -187,13 +187,28 @@ Both `include_packages` and `exclude_packages` are optional and accept a list of
 
 ### Store credentials with the index
 
-You can specify credentials in the URL with `${ENV_VAR}` variable expansion and these variables will be read from the environment variables:
+PDM expands environment variables in source URLs from the global configuration or `PDM_PYPI_URL`.
+It rejects environment variable references in source URLs from `pyproject.toml` and project-level `pdm.toml`,
+even when exporting requirements. This prevents a project from sending your environment variables to an index it controls.
+Local paths such as `file:///${PROJECT_ROOT}/packages` still work.
+
+If your project uses a URL containing credentials such as `${PRIVATE_PYPI_PASSWORD}`, move the entire URL
+to your [global configuration](#configuration-files) (`config.toml`) on each developer machine and CI runner.
+
+```toml
+[pypi.private]
+url = "https://${PRIVATE_PYPI_USERNAME}:${PRIVATE_PYPI_PASSWORD}@private.pypi.org/simple"
+```
+
+In `pyproject.toml`, refer to the index by name and keep any package filters.
 
 ```toml
 [[tool.pdm.source]]
 name = "private"
-url = "https://${PRIVATE_PYPI_USERNAME}:${PRIVATE_PYPI_PASSWORD}@private.pypi.org/simple"
+include_packages = ["my-company-*"]
 ```
+
+Be careful when sharing the output of `pdm export --expandvars`. It can contain credentials from the global URL.
 
 ### Configure HTTPS certificates
 

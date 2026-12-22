@@ -285,38 +285,77 @@ def test_project_sources_overriding_pypi(project):
     assert project.sources[0].url == "https://example.org/simple"
 
 
-def test_project_sources_env_var_expansion(project, monkeypatch):
-    monkeypatch.setenv("PYPI_USER", "user")
-    monkeypatch.setenv("PYPI_PASS", "password")
-    project.project_config["pypi.url"] = "https://${PYPI_USER}:${PYPI_PASS}@test.pypi.org/simple"
-    # expanded in sources
-    assert project.sources[0].url == "https://user:password@test.pypi.org/simple"
-    # not expanded in project config
-    assert project.project_config["pypi.url"] == "https://${PYPI_USER}:${PYPI_PASS}@test.pypi.org/simple"
+@pytest.mark.parametrize("origin", ["pyproject.toml", "pdm.toml", "named"])
+@pytest.mark.parametrize("url", ["https://user:${TOKEN}@example.org/simple", "https://example.org/${TOKEN}"])
+def test_project_source_rejects_env_vars(project, monkeypatch, origin, url):
+    monkeypatch.delenv("PDM_PYPI_URL", raising=False)
+    monkeypatch.setenv("TOKEN", "private-value")
+    project.global_config["pypi.url"] = url
+    if origin == "pyproject.toml":
+        project.pyproject.settings["source"] = [{"name": "pypi", "url": url}]
+    elif origin == "named":
+        project.project_config["pypi.pypi.url"] = url
+    else:
+        project.project_config["pypi.url"] = url
+        with pytest.raises(PdmUsageError, match="global PDM configuration"):
+            _ = project.default_source
+    with pytest.raises(PdmUsageError, match="global PDM configuration") as exc:
+        _ = project.sources
+    assert "private-value" not in str(exc.value)
 
-    project.pyproject.settings["source"] = [
-        {
-            "url": "https://${PYPI_USER}:${PYPI_PASS}@example.org/simple",
-            "name": "pypi",
-            "verify_ssl": True,
-        }
-    ]
-    # expanded in sources
-    assert project.sources[0].url == "https://user:password@example.org/simple"
-    # not expanded in tool settings
-    assert project.pyproject.settings["source"][0]["url"] == "https://${PYPI_USER}:${PYPI_PASS}@example.org/simple"
 
-    project.pyproject.settings["source"] = [
-        {
-            "url": "https://${PYPI_USER}:${PYPI_PASS}@example2.org/simple",
-            "name": "example2",
-            "verify_ssl": True,
-        }
-    ]
-    # expanded in sources
-    assert project.sources[1].url == "https://user:password@example2.org/simple"
-    # not expanded in tool settings
-    assert project.pyproject.settings["source"][0]["url"] == "https://${PYPI_USER}:${PYPI_PASS}@example2.org/simple"
+@pytest.mark.parametrize("origin", ["global", "environment", "named"])
+def test_trusted_source_expands_env_vars(project, monkeypatch, origin):
+    monkeypatch.delenv("PDM_PYPI_URL", raising=False)
+    monkeypatch.setenv("TOKEN", "a+b/c")
+    url = "https://user:${TOKEN}@example.org/simple"
+    expected = "https://user:a%2Bb%2Fc@example.org/simple"
+    name = "private" if origin == "named" else "pypi"
+    if origin == "environment":
+        monkeypatch.setenv("PDM_PYPI_URL", url)
+    elif origin == "global":
+        project.global_config["pypi.url"] = url
+    else:
+        project.global_config["pypi.private.url"] = url
+    project.pyproject.settings["source"] = [{"name": name}]
+    assert project.get_sources()[0].url == expected
+    assert project.get_sources(expand_env=False)[0].url == url
+    if name == "pypi":
+        assert project.default_source.url == expected
+
+
+def test_project_url_cannot_use_env_url_trust(project, monkeypatch):
+    monkeypatch.setenv("PDM_PYPI_URL", "https://example.org/simple")
+    project.pyproject.settings["source"] = [{"name": "pypi", "url": "https://${TOKEN}@example.org/simple"}]
+    with pytest.raises(PdmUsageError, match="global PDM configuration"):
+        _ = project.sources
+
+
+def test_project_source_allows_only_local_project_root(project, monkeypatch):
+    monkeypatch.setenv("PROJECT_ROOT", "ignored")
+    source = {"name": "local", "type": "find_links", "url": "file:///${PROJECT_ROOT}/packages"}
+    project.pyproject.settings["source"] = [source]
+    assert project.get_sources()[0].url == project.root.as_uri() + "/packages"
+    assert project.get_sources(expand_env=False)[0].url == source["url"]
+    for url in ("https://example.org/${PROJECT_ROOT}", "file:///${PROJECT_ROOT}/${TOKEN}"):
+        project.pyproject.settings["source"][0]["url"] = url
+        with pytest.raises(PdmUsageError, match="global PDM configuration"):
+            project.get_sources()
+
+
+def test_uv_commands_reject_project_source_templates(project):
+    from pdm.installers.uv import UvSynchronizer
+    from pdm.resolver.uv import UvResolver
+
+    project.core.__dict__["uv_cmd"] = ["uv"]
+    resolver = UvResolver(
+        project.environment, requirements=[], target=project.environment.spec, update_strategy="all", strategies=set()
+    )
+    synchronizer = UvSynchronizer(project.environment)
+    project.pyproject.settings["source"] = [{"name": "private", "url": "https://${TOKEN}@example.org/simple"}]
+    for command in (resolver._build_lock_command, synchronizer._get_sync_command):
+        with pytest.raises(PdmUsageError, match="global PDM configuration"):
+            command()
 
 
 def test_global_project(tmp_path, core):

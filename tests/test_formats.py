@@ -8,6 +8,7 @@ import pytest
 import tomlkit
 
 from pdm.compat import tomllib
+from pdm.exceptions import PdmUsageError
 from pdm.formats import MetaConvertError, flit, pipfile, poetry, requirements, setup_py
 from pdm.formats.uv import uv_file_builder
 from pdm.models.repositories import LockedRepository
@@ -1285,20 +1286,21 @@ def test_export_requirements_with_editable_self(project):
     assert result.strip().splitlines()[-1] == "-e .  # this package"
 
 
-def test_keep_env_vars_in_source(project, monkeypatch):
-    monkeypatch.setenv("USER", "foo")
-    monkeypatch.setenv("PASSWORD", "bar")
+@pytest.mark.parametrize("expandvars", [True, False])
+def test_export_rejects_project_source_env_vars(project, expandvars):
     project.pyproject.settings["source"] = [{"url": "https://${USER}:${PASSWORD}@test.pypi.org/simple", "name": "pypi"}]
-    result = requirements.export(project, [], ns())
-    assert result.strip().splitlines()[-1] == "--index-url https://${USER}:${PASSWORD}@test.pypi.org/simple"
+    with pytest.raises(PdmUsageError, match="global PDM configuration"):
+        requirements.export(project, [], ns(expandvars=expandvars))
 
 
-def test_expand_env_vars_in_source(project, monkeypatch):
-    monkeypatch.setenv("USER", "foo")
-    monkeypatch.setenv("PASSWORD", "bar")
-    project.pyproject.settings["source"] = [{"url": "https://foo:bar@test.pypi.org/simple", "name": "pypi"}]
-    result = requirements.export(project, [], ns(expandvars=True))
-    assert result.strip().splitlines()[-1] == "--index-url https://foo:bar@test.pypi.org/simple"
+@pytest.mark.parametrize("expandvars", [True, False])
+def test_export_global_source_env_vars(project, monkeypatch, expandvars):
+    monkeypatch.setenv("TOKEN", "secret")
+    project.global_config["pypi.private.url"] = "https://user:${TOKEN}@example.org/simple"
+    project.pyproject.settings["source"] = [{"name": "private"}]
+    result = requirements.export(project, [], ns(expandvars=expandvars))
+    password = "secret" if expandvars else "${TOKEN}"
+    assert result.strip().splitlines()[-1] == f"--extra-index-url https://user:{password}@example.org/simple"
 
 
 def test_export_find_links(project, monkeypatch):

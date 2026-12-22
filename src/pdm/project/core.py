@@ -585,8 +585,25 @@ class Project:
         """Get the default source from the pypi setting"""
         stored = self._global_sources()["pypi"]
         source = self._project_pypi_source(stored)
+        from_project = source.url is not None and "pypi.url" not in self.project_config.env_map
         source.merge_global_source(stored)
+        self._prepare_source_url(source, from_project=from_project)
         return source
+
+    def _prepare_source_url(self, source: RepositoryConfig, *, from_project: bool, expand_env: bool = True) -> None:
+        if not source.url:
+            return
+        if from_project:
+            # Reject templates even in raw exports, where another tool could expand them.
+            if re.search(r"\$\{.+?\}", source.url.removeprefix("file:///${PROJECT_ROOT}")):
+                raise PdmUsageError(
+                    f"Environment variables are not allowed in project source URLs ({source.name}). "
+                    "Move the URL to the global PDM configuration and reference the source by name."
+                )
+            if expand_env:
+                source.url = DEFAULT_BACKEND(self.root).expand_line(source.url, expand_env=False)
+        elif expand_env:
+            source.url = DEFAULT_BACKEND(self.root).expand_line(expand_env_vars_in_auth(source.url))
 
     def _global_sources(self) -> dict[str, RepositoryConfig]:
         stored = {source.name: source for source in self.global_config.iter_sources()}
@@ -638,11 +655,16 @@ class Project:
             elif include_stored:
                 result[source.name] = source
 
+        # Record URL origins before filling in missing URLs from the environment or global config.
+        project_urls = {name for name, source in result.items() if source.url is not None}
         stored = self._global_sources()
         if "pypi" in result:
             result["pypi"].passive_update(self._project_pypi_source(stored["pypi"], result["pypi"].url))
         elif include_stored:
             result = {"pypi": self._project_pypi_source(stored["pypi"]), **result}
+
+        if "pypi" in result and result["pypi"].url is not None and "pypi.url" not in self.project_config.env_map:
+            project_urls.add("pypi")
 
         for name, source in result.items():
             source.merge_global_source(stored.pop(name, None))
@@ -653,8 +675,7 @@ class Project:
         for source in result.values():
             if not source.url:
                 continue
-            if expand_env:
-                source.url = DEFAULT_BACKEND(self.root).expand_line(expand_env_vars_in_auth(source.url))
+            self._prepare_source_url(source, from_project=source.name in project_urls, expand_env=expand_env)
             sources.append(source)
         return sources
 

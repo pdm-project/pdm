@@ -551,6 +551,14 @@ def test_url_with_credentials_quotes_auth(username, password, expected):
     assert str(url) == "https://*****@example.org/simple"
 
 
+def test_url_with_credentials_does_not_expand_env_vars(monkeypatch):
+    monkeypatch.setenv("TOKEN", "secret")
+    url = "https://user:${TOKEN}@example.org/simple"
+    source = RepositoryConfig("pypi", "private", url=url)
+    source.merge_global_source(None)
+    assert source.url_with_credentials.secret == url
+
+
 def test_fs_supports_link_method_when_method_doesnt_exist():
     assert utils.fs_supports_link_method("nonexistent-link-method") is False
 

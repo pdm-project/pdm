@@ -1,0 +1,1 @@
+Reject environment variables in project-defined package source URLs. Move URL templates to the global PDM configuration and reference the index by name. Local `file:///${PROJECT_ROOT}` URLs remain supported.

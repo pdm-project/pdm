@@ -134,12 +134,12 @@ class RepositoryConfig:
     def url_with_credentials(self) -> HiddenText:
         from urllib.parse import quote, urlsplit, urlunsplit
 
-        from pdm.utils import expand_env_vars_in_auth, hide_url
+        from pdm.utils import hide_url
 
         assert self.url is not None
         self.populate_keyring_auth()
         if not self.username or not self.password:
-            return hide_url(expand_env_vars_in_auth(self.url))
+            return hide_url(self.url)
         parsed = urlsplit(self.url)
         *_, netloc = parsed.netloc.rpartition("@")
         # username and password are raw values, not URL-encoded. Quote them so that
