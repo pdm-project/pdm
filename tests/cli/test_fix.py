@@ -1,10 +1,22 @@
+import pytest
+
+from pdm.cli.commands.fix import Command
+
+
+@pytest.fixture
+def example_fixer(mocker):
+    fixer = mocker.Mock(identifier="example", breaking=False)
+    fixer.check.return_value = True
+    fixer.get_message.return_value = "Example problem"
+    mocker.patch.object(Command, "get_fixers", return_value=[fixer])
+
+
 def test_fix_non_existing_problem(project, pdm):
     result = pdm(["fix", "non-existing"], obj=project)
     assert result.exit_code == 1
 
 
-def test_show_fix_command(project, pdm):
-    (project.root / ".pdm-plugins").mkdir()
+def test_show_fix_command(example_fixer, project, pdm):
     result = pdm(["info"], obj=project)
     assert "Run pdm fix to fix all" in result.stderr
 
@@ -12,9 +24,8 @@ def test_show_fix_command(project, pdm):
     assert "Run pdm fix to fix all" not in result.stderr
 
 
-def test_show_fix_command_global_project(core, pdm, project_no_init):
+def test_show_fix_command_global_project(example_fixer, core, pdm, project_no_init):
     project = core.create_project(None, True, project_no_init.global_config.config_file)
-    (project.root / ".pdm-plugins").mkdir()
     result = pdm(["info"], obj=project)
     assert "Run pdm fix -g to fix all" in result.stderr
 
@@ -22,26 +33,27 @@ def test_show_fix_command_global_project(core, pdm, project_no_init):
     assert "Run pdm fix -g to fix all" not in result.stderr
 
 
-def test_fix_project_plugins(project, pdm):
-    old_plugin_dir = project.root / ".pdm-plugins"
-    old_plugin_dir.mkdir()
-    old_plugin_dir.joinpath("plugin.py").write_text("value = 1\n")
+@pytest.mark.parametrize("existing_cache", [False, True])
+def test_ignore_local_project_plugins(project, pdm, existing_cache):
+    local = project.root / ".pdm-plugins"
+    local.mkdir()
+    (local / "plugin.py").write_text("value = 1\n")
+    cache = project.project_plugins_dir
+    if existing_cache:
+        cache.mkdir(parents=True)
+        (cache / "plugin.py").write_text("value = 0\n")
 
-    pdm(["fix"], obj=project, strict=True)
+    result = pdm(["info"], obj=project, strict=True)
+    assert "Run pdm fix" not in result.stderr
+    result = pdm(["fix", "--dry-run"], obj=project, strict=True)
+    assert "project-plugins" not in result.stderr
+    result = pdm(["fix"], obj=project, strict=True)
+    assert "nothing to fix" in result.stdout
+    result = pdm(["fix", "project-plugins"], obj=project)
+    assert result.exit_code == 1
 
-    assert not old_plugin_dir.exists()
-    assert project.project_plugins_dir.joinpath("plugin.py").read_text() == "value = 1\n"
-
-
-def test_fix_project_plugins_replaces_existing_cache_dir(project, pdm):
-    old_plugin_dir = project.root / ".pdm-plugins"
-    old_plugin_dir.mkdir()
-    old_plugin_dir.joinpath("plugin.py").write_text("value = 1\n")
-    project.project_plugins_dir.mkdir(parents=True)
-    project.project_plugins_dir.joinpath("stale.py").write_text("value = 0\n")
-
-    pdm(["fix", "project-plugins"], obj=project, strict=True)
-
-    assert not old_plugin_dir.exists()
-    assert not project.project_plugins_dir.joinpath("stale.py").exists()
-    assert project.project_plugins_dir.joinpath("plugin.py").read_text() == "value = 1\n"
+    assert (local / "plugin.py").read_text() == "value = 1\n"
+    if existing_cache:
+        assert (cache / "plugin.py").read_text() == "value = 0\n"
+    else:
+        assert not cache.exists()

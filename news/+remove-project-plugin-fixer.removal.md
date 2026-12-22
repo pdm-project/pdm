@@ -1,0 +1,1 @@
+Removed the `project-plugins` fixer. `pdm fix` leaves local `.pdm-plugins` directories and cached plugins untouched. To migrate, review `[tool.pdm].plugins` in `pyproject.toml`, then run `pdm install --plugins` to reinstall trusted plugins.
