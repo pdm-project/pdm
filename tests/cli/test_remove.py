@@ -210,6 +210,34 @@ def test_remove_package_with_group_include(project, pdm):
     assert "django" not in project.pyproject.dependency_groups["serve"]
 
 
+@pytest.mark.usefixtures("working_set")
+def test_remove_last_package_keeps_referred_dev_group(project, pdm):
+    project.pyproject._data["dependency-groups"] = {
+        "my.test": ["requests"],
+        "dev": [{"include-group": "My_Test"}],
+    }
+    project.pyproject.write()
+    pdm(["lock"], obj=project, strict=True)
+    pdm(["remove", "--no-sync", "-dG", "my.test", "requests"], obj=project, strict=True)
+    assert project.pyproject.dependency_groups["my.test"] == []
+    project.lockfile.reload()
+    assert "requests" not in project.get_locked_repository().all_candidates
+
+
+@pytest.mark.usefixtures("working_set")
+def test_remove_last_package_keeps_referred_optional_group(project, pdm):
+    project.pyproject.metadata["optional-dependencies"] = {
+        "socks": ["pytz"],
+        "all": ["test-project[socks]"],
+    }
+    project.pyproject.write()
+    pdm(["lock", "-G:all"], obj=project, strict=True)
+    pdm(["remove", "--no-sync", "-G", "socks", "pytz"], obj=project, strict=True)
+    assert project.pyproject.metadata["optional-dependencies"]["socks"] == []
+    project.lockfile.reload()
+    assert "pytz" not in project.get_locked_repository().all_candidates
+
+
 def test_remove_package_from_non_normalized_group(project, working_set, dev_option, pdm):
     pdm(["add", *dev_option, "-G", "My_Group", "requests", "pytz"], obj=project, strict=True)
     result = pdm(["remove", *dev_option, "-G", "My_Group", "pytz"], obj=project, strict=True)

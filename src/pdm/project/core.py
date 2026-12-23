@@ -820,6 +820,29 @@ class Project:
 
         return lock_inputs_match(self, lock_inputs)
 
+    def _is_group_referred(self, group: str, dev: bool) -> bool:
+        """Return whether another dependency group refers to this group."""
+        group = normalize_name(group)
+        metadata = self.pyproject.metadata
+        project_name = normalize_name(self.name) if self.name else None
+        all_dependencies = itertools.chain(
+            metadata.get("dependencies", []),
+            *metadata.get("optional-dependencies", {}).values(),
+            *self.pyproject.dev_dependencies.values(),
+        )
+        for dep in all_dependencies:
+            if dev and isinstance(dep, dict) and tuple(dep) == ("include-group",):
+                if normalize_name(dep["include-group"]) == group:
+                    return True
+            elif isinstance(dep, str):
+                try:
+                    name, extras = strip_extras(dep)
+                except AssertionError:
+                    continue
+                if normalize_name(name) == project_name and extras and group in map(normalize_name, extras):
+                    return True
+        return False
+
     def use_pyproject_dependencies(
         self, group: str, dev: bool = False
     ) -> tuple[list[str], Callable[[list[str]], None]]:
@@ -839,7 +862,7 @@ class Project:
                     dev_dependencies.append(dep)
                 else:
                     dependency_groups.append(dep)
-            if dependency_groups:
+            if dependency_groups or (not dev_dependencies and self._is_group_referred(group, dev=True)):
                 self.pyproject.dependency_groups[group] = dependency_groups
             else:
                 self.pyproject.dependency_groups.pop(group, None)
@@ -865,7 +888,7 @@ class Project:
                 metadata.get("optional-dependencies", {}),
                 lambda x: (
                     metadata.setdefault("optional-dependencies", {}).__setitem__(group, x)
-                    if x
+                    if x or self._is_group_referred(group, dev=False)
                     else metadata.setdefault("optional-dependencies", {}).pop(group, None)
                 ),
             ),
