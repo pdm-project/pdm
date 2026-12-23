@@ -1477,6 +1477,7 @@ def test_lock_with_invalid_python_requirement(project, pdm):
         (["--implementation", "invalid_impl"], "Unsupported implementation: invalid_impl"),
         (["--python", "invalid"], "Invalid specifier: invalid"),
         (["--python", "3.12.*foo"], "Invalid specifier"),
+        (["--python", "3.12+local"], "Invalid specifier"),
     ],
 )
 def test_lock_invalid_cli_target_reports_usage_error(project, pdm, args, expected):
@@ -1497,8 +1498,10 @@ def test_lock_invalid_cli_target_reports_usage_error(project, pdm, args, expecte
     "python_arg,expected",
     [
         ("3.12.*", "==3.12.*"),
-        ("3.12.*,!=3.12.1", ">=3.12.0,!=3.12.1,<3.13.0"),
+        ("3.12.*,!=3.12.1", "==3.12.*,!=3.12.1"),
         ("3.12", ">=3.12"),
+        ("3.13.0rc1", ">=3.13.0rc1"),
+        ("3.14.0b2,<3.15", ">=3.14.0b2,<3.15"),
     ],
 )
 def test_lock_python_target_shorthand(project, pdm, python_arg, expected, recwarn):
@@ -1507,5 +1510,5 @@ def test_lock_python_target_shorthand(project, pdm, python_arg, expected, recwar
     pdm(["lock", "--python", python_arg], obj=project, strict=True)
     locked = project.get_locked_repository()
     assert len(locked.targets) == 1
-    assert str(locked.targets[0].requires_python) == expected
+    assert PySpecSet(str(locked.targets[0].requires_python)) == PySpecSet(expected)
     assert not [w for w in recwarn if issubclass(w.category, FutureWarning)]

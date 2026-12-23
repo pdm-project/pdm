@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any, cast
 
 from dep_logic.tags import PlatformError
+from packaging.version import InvalidVersion, Version
 
 from pdm import termui
 from pdm.cli.commands.base import BaseCommand
@@ -38,18 +39,29 @@ def _parse_exclude_newer_override(value: str) -> tuple[str, datetime | None]:
         raise argparse.ArgumentTypeError(f"Invalid exclude-newer override for {package!r}: {cutoff!r}") from e
 
 
+def _normalize_lock_python_spec(raw: str) -> str:
+    python_spec = raw.strip()
+    if re.match(r"\d+(?:\.\d+)*\.\*(?:\s*,|$)", python_spec):
+        return f"=={python_spec}"
+    first_token = python_spec.split(",", 1)[0].strip()
+    if first_token and first_token[0].isdigit():
+        try:
+            version = Version(first_token)
+        except InvalidVersion:
+            pass
+        else:
+            if version.local is None:
+                return f">={python_spec}"
+    return python_spec
+
+
 def _build_lock_target(project: Project, options: argparse.Namespace) -> EnvSpec | None:
     if not any((options.python, options.platform, options.implementation)):
         return None
     replace_dict: dict[str, Any] = {}
     try:
         if options.python:
-            python_spec = options.python.strip()
-            if re.match(r"\d+(?:\.\d+)*\.\*(?:\s*,|$)", python_spec):
-                python_spec = f"=={python_spec}"
-            elif re.match(r"\d+(?:\.\d+)*(?:\s*,|$)", python_spec):
-                python_spec = f">={python_spec}"
-            replace_dict["requires_python"] = PySpecSet(python_spec)
+            replace_dict["requires_python"] = PySpecSet(_normalize_lock_python_spec(options.python))
         if options.platform:
             replace_dict["platform"] = options.platform
         if options.implementation:
