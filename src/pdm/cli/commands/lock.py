@@ -2,7 +2,9 @@ import argparse
 import re
 import sys
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
+
+from dep_logic.tags import PlatformError
 
 from pdm import termui
 from pdm.cli.commands.base import BaseCommand
@@ -34,6 +36,27 @@ def _parse_exclude_newer_override(value: str) -> tuple[str, datetime | None]:
         return normalize_name(package), convert_to_datetime(cutoff)
     except ValueError as e:
         raise argparse.ArgumentTypeError(f"Invalid exclude-newer override for {package!r}: {cutoff!r}") from e
+
+
+def _build_lock_target(project: Project, options: argparse.Namespace) -> EnvSpec | None:
+    if not any((options.python, options.platform, options.implementation)):
+        return None
+    replace_dict: dict[str, Any] = {}
+    try:
+        if options.python:
+            python_spec = options.python.strip()
+            if re.match(r"\d+(?:\.\d+)*\.\*(?:\s*,|$)", python_spec):
+                python_spec = f"=={python_spec}"
+            elif re.match(r"\d+(?:\.\d+)*(?:\s*,|$)", python_spec):
+                python_spec = f">={python_spec}"
+            replace_dict["requires_python"] = PySpecSet(python_spec)
+        if options.platform:
+            replace_dict["platform"] = options.platform
+        if options.implementation:
+            replace_dict["implementation"] = options.implementation
+        return project.environment.allow_all_spec.replace(**replace_dict)
+    except (PlatformError, ValueError) as e:
+        raise PdmUsageError(f"Invalid lock target: {e}") from e
 
 
 class Command(BaseCommand):
@@ -150,18 +173,7 @@ class Command(BaseCommand):
             strategy = "all"
             if strategy != options.update_strategy:
                 project.core.ui.info("exclude-newer is set, forcing --update-all")
-        env_spec: EnvSpec | None = None
-        if any([options.python, options.platform, options.implementation]):
-            replace_dict = {}
-            if options.python:
-                if re.match(r"[\d.]+", options.python):
-                    options.python = f">={options.python}"
-                replace_dict["requires_python"] = PySpecSet(options.python)
-            if options.platform:
-                replace_dict["platform"] = options.platform
-            if options.implementation:
-                replace_dict["implementation"] = options.implementation
-            env_spec = project.environment.allow_all_spec.replace(**replace_dict)
+        env_spec = _build_lock_target(project, options)
 
         actions.do_lock(
             project,

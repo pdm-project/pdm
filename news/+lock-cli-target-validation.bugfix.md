@@ -1,0 +1,1 @@
+Report a usage error for invalid `--python`/`--platform`/`--implementation` lock target options instead of an unhandled traceback, and treat wildcard shorthands like `--python 3.12.*` as `==3.12.*` rather than `>=3.12.*`.

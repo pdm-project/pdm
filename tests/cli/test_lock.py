@@ -1468,3 +1468,44 @@ def test_lock_with_invalid_python_requirement(project, pdm):
     assert "requests" in project.get_locked_repository().candidates
     assert "python" not in project.get_locked_repository().candidates
     assert "The 'python' requirement is not necessary and will be ignored." in result.stderr
+
+
+@pytest.mark.parametrize(
+    "args,expected",
+    [
+        (["--platform", "invalid_platform_123"], "Unsupported platform invalid_platform_123"),
+        (["--implementation", "invalid_impl"], "Unsupported implementation: invalid_impl"),
+        (["--python", "invalid"], "Invalid specifier: invalid"),
+        (["--python", "3.12.*foo"], "Invalid specifier"),
+    ],
+)
+def test_lock_invalid_cli_target_reports_usage_error(project, pdm, args, expected):
+    result = pdm(["lock", *args], obj=project)
+    assert result.exit_code == 1
+    assert "[PdmUsageError]: Invalid lock target:" in result.stderr
+    assert expected in result.stderr
+    assert "Add '-v' to see the detailed traceback" not in result.stderr
+
+    verbose_result = pdm(["lock", "-v", *args], obj=project)
+    assert verbose_result.exit_code == 1
+    assert "[PdmUsageError]: Invalid lock target:" in verbose_result.stderr
+    assert "Traceback" not in verbose_result.stderr
+
+
+@pytest.mark.usefixtures("repository")
+@pytest.mark.parametrize(
+    "python_arg,expected",
+    [
+        ("3.12.*", "==3.12.*"),
+        ("3.12.*,!=3.12.1", ">=3.12.0,!=3.12.1,<3.13.0"),
+        ("3.12", ">=3.12"),
+    ],
+)
+def test_lock_python_target_shorthand(project, pdm, python_arg, expected, recwarn):
+    project.environment.python_requires = PySpecSet(">=3.10")
+    project.add_dependencies(["requests"])
+    pdm(["lock", "--python", python_arg], obj=project, strict=True)
+    locked = project.get_locked_repository()
+    assert len(locked.targets) == 1
+    assert str(locked.targets[0].requires_python) == expected
+    assert not [w for w in recwarn if issubclass(w.category, FutureWarning)]
