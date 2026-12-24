@@ -38,7 +38,7 @@ def _requirement_before_options(line: str) -> str:
             in_single = not in_single
         elif ch == '"' and not in_single:
             in_double = not in_double
-        elif not in_single and not in_double and line.startswith(" -", i):
+        elif not in_single and not in_double and ch.isspace() and line.startswith("-", i + 1):
             return line[:i].strip()
     return line.strip()
 

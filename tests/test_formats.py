@@ -1708,3 +1708,15 @@ def test_export_pylock_archive_subdirectory(project, pdm, tmp_path, pypi_indexes
     repository = LockedRepository(exported, [], project.environment)
     candidate = next(iter(repository.packages.values())).candidate
     assert candidate.req.subdirectory == subdirectory
+
+
+def test_import_requirements_strips_tab_separated_options(project, tmp_path):
+    req_file = tmp_path / "requirements.txt"
+    req_file.write_text(
+        "requests==2.31.0\t--hash=sha256:abcdef\n"
+        '"./my\t-pkg"\t--hash=sha256:123456\n',
+        encoding="utf-8",
+    )
+    result, _ = requirements.convert(project, req_file, ns())
+    assert result["dependencies"][0] == "requests==2.31.0"
+    assert "./my\t-pkg" in result["dependencies"][1]
