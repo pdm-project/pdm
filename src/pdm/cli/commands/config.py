@@ -115,7 +115,7 @@ class Command(BaseCommand):
                 if canonical_key in supersedes:
                     superseded = True
                 deprecated = f"[error](deprecating: {key})[/]"
-            elif key not in Config._config_map and not (key.startswith(("pypi.", REPOSITORY))):
+            elif key not in Config._config_map and not key.startswith((f"{SOURCE}.", f"{REPOSITORY}.")):
                 continue
             extra_style = "dim" if superseded else None
             if canonical_key not in Config._config_map:
@@ -175,6 +175,10 @@ class Command(BaseCommand):
             self._show_config(project.project_config.self_data, {})
 
     def _delete_config(self, project: Project, options: argparse.Namespace) -> None:
+        if not options.key:
+            raise PdmUsageError("Must specify a key when `--delete` is given")
+        if options.value is not None:
+            raise PdmUsageError("Cannot specify a value when `--delete` is given")
         config = project.project_config if options.local else project.global_config
         if options.key in config.deprecated:  # pragma: no cover
             project.core.ui.warn(
