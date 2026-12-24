@@ -52,7 +52,7 @@ class PdmBasicAuth(MultiDomainBasicAuth):
                 auth = (source.username, source.password)
             if parsed == target:
                 return auth, index
-            if parsed.netloc == target.netloc:
+            if parsed.netloc == target.netloc and parsed.scheme == target.scheme:
                 candidates.append((auth, index, parsed, source))
 
         if not candidates:
