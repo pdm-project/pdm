@@ -330,7 +330,7 @@ def test_config_del_validates_arguments(project, pdm):
 
 
 def test_config_list_ignores_bare_repository_key(project, pdm):
-    project.global_config._file_data["repository"] = "invalid"
+    project.project_config._file_data["repository"] = "invalid"
     result = pdm(["config"], obj=project)
     assert result.exit_code == 0
     assert "repository = invalid" not in result.stdout
