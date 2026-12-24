@@ -75,6 +75,7 @@ def test_run_does_not_forward_host_pythonpath(project, pdm):
 
     assert "/host/site-packages" not in result.stdout
 
+
 def test_run_does_not_forward_posix_sigint(project, monkeypatch):
     from pdm.cli.commands.run import TaskRunner
     from pdm.cli.hooks import HookManager
