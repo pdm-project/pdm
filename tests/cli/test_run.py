@@ -64,6 +64,17 @@ def test_auto_isolate_site_packages(project, pdm):
     assert not any("site-packages" in path for path in result.stdout.splitlines())
 
 
+def test_run_does_not_forward_host_pythonpath(project, pdm):
+    project.project_config["python.use_venv"] = True
+    result = pdm(
+        ["run", "python", "-c", "import os; print(os.environ.get('PYTHONPATH', ''))"],
+        obj=project,
+        env={"PYTHONPATH": "/host/site-packages"},
+        strict=True,
+    )
+
+    assert "/host/site-packages" not in result.stdout
+
 def test_run_does_not_forward_posix_sigint(project, monkeypatch):
     from pdm.cli.commands.run import TaskRunner
     from pdm.cli.hooks import HookManager
