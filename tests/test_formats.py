@@ -1710,12 +1710,20 @@ def test_export_pylock_archive_subdirectory(project, pdm, tmp_path, pypi_indexes
     assert candidate.req.subdirectory == subdirectory
 
 
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("requests==2.31.0\t--hash=sha256:abcdef", "requests==2.31.0"),
+        ('"./foo\t-bar"\t--hash=sha256:abc', '"./foo\t-bar"'),
+        ("'./foo\t-bar'\t--hash=sha256:abc", "'./foo\t-bar'"),
+    ],
+)
+def test_requirement_before_options_strips_tab_separated_options(line, expected):
+    assert requirements._requirement_before_options(line) == expected
+
+
 def test_import_requirements_strips_tab_separated_options(project, tmp_path):
     req_file = tmp_path / "requirements.txt"
-    req_file.write_text(
-        'requests==2.31.0\t--hash=sha256:abcdef\n"./my\t-pkg"\t--hash=sha256:123456\n',
-        encoding="utf-8",
-    )
-    result, _ = requirements.convert(project, req_file, ns())
-    assert result["dependencies"][0] == "requests==2.31.0"
-    assert "./my\t-pkg" in result["dependencies"][1]
+    req_file.write_text("requests==2.31.0\t--hash=sha256:abcdef\n", encoding="utf-8")
+    result, _ = requirements.convert(project, str(req_file), ns())
+    assert result["dependencies"] == ["requests==2.31.0"]
