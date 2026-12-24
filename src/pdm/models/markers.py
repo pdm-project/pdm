@@ -18,6 +18,7 @@ from dep_logic.markers import (
 )
 from dep_logic.tags import EnvSpec as _EnvSpec
 from dep_logic.tags import Implementation, Platform
+from dep_logic.utils import dnf
 from packaging.markers import Marker as PackageMarker
 
 from pdm.exceptions import RequirementError
@@ -94,7 +95,15 @@ class Marker:
     def evaluate(self, environment: dict[str, Any] | None = None) -> bool:
         return self.inner.evaluate(environment)
 
+    def _alternatives(self) -> list[Marker]:
+        """Return the conditions joined with `or`, each of them only contains `and`."""
+        inner = dnf(self.inner)
+        return [type(self)(m) for m in (inner.markers if isinstance(inner, MarkerUnion) else (inner,))]
+
     def matches(self, spec: EnvSpec) -> bool:
+        # Python and other conditions can be checked separately only if they are joined with `and`
+        if len(alternatives := self._alternatives()) > 1:
+            return any(m.matches(spec) for m in alternatives)
         non_python_marker, python_spec = self.split_pyspec()
         if spec.platform is None:
             non_python_marker = exclude_multi(non_python_marker, *PLATFORM_MARKERS)
@@ -104,11 +113,20 @@ class Marker:
 
     @lru_cache(maxsize=1024)
     def split_pyspec(self) -> tuple[Marker, PySpecSet]:
-        """Split `python_version` and `python_full_version` from marker string"""
+        """Split `python_version` and `python_full_version` from marker string.
+
+        If an `or` makes them depend on the other conditions, the marker can't be split and
+        is returned as is, along with all the Python versions it may match.
+        """
         python_marker = self.inner.only(*PYTHON_MARKERS)
         if python_marker.is_any():
             return self, PySpecSet()
         new_marker = exclude_multi(self, *PYTHON_MARKERS)
+        alternatives = self._alternatives()
+        python_parts = {m.inner.only(*PYTHON_MARKERS) for m in alternatives}
+        other_parts = {exclude_multi(m, *PYTHON_MARKERS) for m in alternatives}
+        if len(python_parts) > 1 and len(other_parts) > 1:
+            new_marker = self
         return new_marker, _build_pyspec_from_marker(python_marker)
 
     def split_extras(self) -> tuple[Marker, Marker]:
