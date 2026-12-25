@@ -181,3 +181,21 @@ def test_convert_union_specifier_and_fix_py4k():
     assert " or " in _convert_spec(union)
     assert _fix_py4k(PySpecSet("<4.0")._logic).is_any()
     assert _fix_py4k(PySpecSet(">=3.9,<3.10")._logic) == PySpecSet(">=3.9,<3.10")._logic
+
+
+@pytest.mark.parametrize(
+    "left,right,included,excluded",
+    [
+        ("<3.9", ">=4.0", ["3.8.10", "4.0.0"], ["3.9.0", "3.15.1"]),
+        ("<3.9.7", ">=4.0", ["3.9.6", "4.0.0"], ["3.9.7", "3.10.0"]),
+        ("<4.1", ">=5.0", ["4.0.3", "5.0.0"], ["4.1.0"]),
+    ],
+)
+def test_pyspec_union_with_gap_across_major_versions(left, right, included, excluded):
+    result = PySpecSet(left) | PySpecSet(right)
+    assert all(result.contains(v) for v in included)
+    assert not any(result.contains(v) for v in excluded)
+
+
+def test_pyspec_and_op_with_patch_wildcard_exclusion():
+    assert str(PySpecSet("!=3.9.7.*") & PySpecSet(">=3.9")) == "!=3.9.7,>=3.9"

@@ -1,0 +1,1 @@
+Fix `pdm lock` hanging forever when a dependency marker excludes a range of Python versions up to the next major version, such as `python_version < "3.9" or python_version >= "4.0"`. Also fix a crash on patch wildcards like `!=3.9.7.*` in `requires-python`.
