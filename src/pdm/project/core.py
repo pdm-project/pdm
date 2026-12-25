@@ -839,10 +839,8 @@ class Project:
                     dev_dependencies.append(dep)
                 else:
                     dependency_groups.append(dep)
-            if dependency_groups or not dev_dependencies:
+            if dependency_groups or not dev_dependencies or group in self.pyproject.dependency_groups:
                 self.pyproject.dependency_groups[group] = dependency_groups
-            else:
-                self.pyproject.dependency_groups.pop(group, None)
             if dev_dependencies:
                 settings.setdefault("dev-dependencies", {})[group] = dev_dependencies
             else:

@@ -224,6 +224,21 @@ def test_remove_last_package_keeps_referred_dev_group(project, pdm):
     assert "requests" not in project.get_locked_repository().all_candidates
 
 
+@pytest.mark.usefixtures("working_set", "vcs")
+def test_remove_last_standard_package_keeps_group_with_editable(project, pdm):
+    editable = "-e git+https://github.com/test-root/demo.git#egg=demo"
+    project.pyproject._data["dependency-groups"] = {
+        "test": ["requests"],
+        "dev": [{"include-group": "test"}],
+    }
+    project.pyproject.settings["dev-dependencies"] = {"test": [editable]}
+    project.pyproject.write()
+    pdm(["remove", "--no-sync", "-dG", "test", "requests"], obj=project, strict=True)
+    project.pyproject.reload()
+    assert project.pyproject.dependency_groups["test"] == []
+    assert project.pyproject.settings["dev-dependencies"]["test"] == [editable]
+
+
 @pytest.mark.usefixtures("working_set")
 def test_remove_last_package_keeps_referred_optional_group(project, pdm):
     project.pyproject.metadata["optional-dependencies"] = {
