@@ -4,6 +4,8 @@ from collections.abc import Iterable, Iterator
 from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, TypeVar, overload
 
+from dep_logic.markers import EmptyMarker
+
 from pdm.models.markers import Marker, get_marker
 
 if TYPE_CHECKING:
@@ -60,52 +62,70 @@ def merge_markers(result: Result[Requirement, Candidate, str]) -> dict[str, Mark
     Return a map of Metaset for each candidate.
     """
     all_markers: dict[str, Marker] = {}
+    parents = {
+        k: OrderedSet(_identify_parent(p) for p in result.criteria[k].iter_parent() if p) for k in result.mapping
+    }
     unresolved = OrderedSet(result.mapping)
-    circular: dict[str, OrderedSet[str]] = {}
 
     while unresolved:
-        new_markers: dict[str, Marker] = {}
-        for k in unresolved:
-            crit = result.criteria[k]
-            keep_unresolved = circular.get(k) or OrderedSet()
-            # All parents must be resolved first
-            if any(p and _identify_parent(p) in (unresolved - keep_unresolved) for p in crit.iter_parent()):
-                continue
-            new_markers[k] = _build_marker(crit, all_markers, keep_unresolved)
-
-        if new_markers:
-            all_markers.update(new_markers)
-            unresolved -= new_markers  # type: ignore[assignment,operator]
+        # All parents must be resolved first
+        ready = [k for k in unresolved if not any(p in unresolved for p in parents[k])]
+        if ready:
+            for k in ready:
+                all_markers[k] = _build_marker(result.criteria[k], all_markers)
         else:
-            # No progress, there are likely circular dependencies.
-            # Pick one package and keep its parents unresolved now, we will get into it
-            # after all others are resolved.
-            package = next((p for p in unresolved if p not in circular), None)
-            if not package:
-                break
-            crit = result.criteria[package]
-            unresolved_parents = OrderedSet(
-                filter(
-                    lambda p: p in unresolved and p != package,
-                    (_identify_parent(p) for p in crit.iter_parent() if p),
-                )
-            )
-            circular[package] = unresolved_parents
-
-    for key in circular:
-        crit = result.criteria[key]
-        all_markers[key] = _build_marker(crit, all_markers, set())
+            # No progress, the remaining packages have circular dependencies among their ancestors.
+            ready = _find_cycle(parents, unresolved)
+            _resolve_cycle(result, ready, all_markers)
+        unresolved -= OrderedSet(ready)  # type: ignore[assignment,operator]
 
     return all_markers
 
 
-def _build_marker(
-    crit: Criterion[Requirement, Candidate, str], resolved: dict[str, Marker], keep_unresolved: AbstractSet[str]
-) -> Marker:
+def _find_cycle(parents: dict[str, OrderedSet[str]], unresolved: AbstractSet[str]) -> list[str]:
+    """Return packages that all depend on each other and on no other unresolved package."""
+
+    def get_ancestors(key: str) -> list[str]:
+        ancestors = {key: None}
+        stack = [key]
+        while stack:
+            for parent in parents[stack.pop()]:
+                if parent in unresolved and parent not in ancestors:
+                    ancestors[parent] = None
+                    stack.append(parent)
+        return list(ancestors)
+
+    cycle = get_ancestors(next(iter(unresolved)))
+    # Move up until every ancestor has the same ancestors, i.e. there is nothing above the cycle.
+    while smaller := next((a for k in cycle if len(a := get_ancestors(k)) < len(cycle)), None):
+        cycle = smaller
+    return cycle
+
+
+def _resolve_cycle(
+    result: Result[Requirement, Candidate, str], cycle: list[str], all_markers: dict[str, Marker]
+) -> None:
+    """Assume that no package in the cycle is needed, then add the conditions under which
+    it is, until nothing changes. A path never has to visit a package twice, so there are
+    at most as many rounds as packages.
+    """
+    all_markers.update(dict.fromkeys(cycle, Marker(EmptyMarker())))
+    for _ in cycle:
+        changed = False
+        for k in cycle:
+            marker = _build_marker(result.criteria[k], all_markers)
+            if marker != all_markers[k]:
+                all_markers[k] = marker
+                changed = True
+        if not changed:
+            break
+
+
+def _build_marker(crit: Criterion[Requirement, Candidate, str], resolved: dict[str, Marker]) -> Marker:
     marker = None
 
     for r, parent in crit.information:
-        if parent and ((k := _identify_parent(parent)) in keep_unresolved or k not in resolved):
+        if parent and _identify_parent(parent) not in resolved:
             continue
         this_marker = r.marker if r.marker is not None else get_marker("")
         # Use 'and' to connect markers inherited from parent.
@@ -123,20 +143,14 @@ def populate_groups(result: Result[Requirement, Candidate, str]) -> None:
     """Find where the candidates come from by traversing
     the dependency tree back to the top.
     """
-
-    resolved: dict[str, set[str]] = {}
-
-    def get_candidate_groups(key: str) -> set[str]:
-        if key in resolved:
-            return resolved[key]
-        res = resolved[key] = set()
-        crit = result.criteria[key]
-        for req, parent in crit.information:
-            res.update(req.groups)
-            if parent is not None:
-                pkey = _identify_parent(parent)
-                res.update(get_candidate_groups(pkey))
-        return res
-
-    for k, can in result.mapping.items():
-        can.req.groups = sorted(get_candidate_groups(k))
+    for key, can in result.mapping.items():
+        groups: set[str] = set()
+        ancestors = {key}
+        stack = [key]
+        while stack:
+            for req, parent in result.criteria[stack.pop()].information:
+                groups.update(req.groups)
+                if parent and (parent_key := _identify_parent(parent)) not in ancestors:
+                    ancestors.add(parent_key)
+                    stack.append(parent_key)
+        can.req.groups = sorted(groups)
