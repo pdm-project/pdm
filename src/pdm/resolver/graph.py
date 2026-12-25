@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, TypeVar, overload
 
@@ -56,54 +56,72 @@ def _identify_parent(parent: Candidate | None) -> str | None:
     return parent.identify() if parent else None
 
 
-def merge_markers(result: Result[Requirement, Candidate, str]) -> dict[str, Marker]:
+def find_components(result: Result[Requirement, Candidate, str]) -> list[list[str]]:
+    """Split the packages into groups that all depend on each other, parents first.
+
+    A package without circular dependencies is a group on its own. These are the strongly
+    connected components of the graph, found by Tarjan's algorithm. It is iterative so that
+    long dependency chains can't exceed the recursion limit.
+    """
+    parents = {
+        k: OrderedSet(_identify_parent(p) for p in result.criteria[k].iter_parent() if p) for k in result.mapping
+    }
+    components: list[list[str]] = []
+    indices: dict[str, int] = {}
+    low: dict[str, int] = {}
+    # Packages that are visited but not in a component yet
+    pending: dict[str, None] = {}
+
+    for root, root_parents in parents.items():
+        if root in indices:
+            continue
+        frames: list[tuple[str, Iterator[str]]] = [(root, iter(root_parents))]
+        while frames:
+            key, remaining = frames[-1]
+            if key not in indices:
+                indices[key] = low[key] = len(indices)
+                pending[key] = None
+            for parent in remaining:
+                if parent not in parents:
+                    continue
+                if parent not in indices:
+                    frames.append((parent, iter(parents[parent])))
+                    break
+                if parent in pending:
+                    low[key] = min(low[key], indices[parent])
+            else:
+                frames.pop()
+                if frames:
+                    caller = frames[-1][0]
+                    low[caller] = min(low[caller], low[key])
+                if low[key] == indices[key]:
+                    component: list[str] = []
+                    while key in pending:
+                        component.append(pending.popitem()[0])
+                    components.append(component[::-1])
+    return components
+
+
+def merge_markers(
+    result: Result[Requirement, Candidate, str], components: Iterable[Sequence[str]]
+) -> dict[str, Marker]:
     """Traverse through the parent dependencies till the top
     and merge any requirement markers on the path.
     Return a map of Metaset for each candidate.
     """
     all_markers: dict[str, Marker] = {}
-    parents = {
-        k: OrderedSet(_identify_parent(p) for p in result.criteria[k].iter_parent() if p) for k in result.mapping
-    }
-    unresolved = OrderedSet(result.mapping)
-
-    while unresolved:
-        # All parents must be resolved first
-        ready = [k for k in unresolved if not any(p in unresolved for p in parents[k])]
-        if ready:
-            for k in ready:
-                all_markers[k] = _build_marker(result.criteria[k], all_markers)
+    for component in components:
+        if len(component) == 1:
+            # A dependency of a package on itself adds nothing to its marker
+            (key,) = component
+            all_markers[key] = _build_marker(result.criteria[key], all_markers)
         else:
-            # No progress, the remaining packages have circular dependencies among their ancestors.
-            ready = _find_cycle(parents, unresolved)
-            _resolve_cycle(result, ready, all_markers)
-        unresolved -= OrderedSet(ready)  # type: ignore[assignment,operator]
-
+            _resolve_cycle(result, component, all_markers)
     return all_markers
 
 
-def _find_cycle(parents: dict[str, OrderedSet[str]], unresolved: AbstractSet[str]) -> list[str]:
-    """Return packages that all depend on each other and on no other unresolved package."""
-
-    def get_ancestors(key: str) -> list[str]:
-        ancestors = {key: None}
-        stack = [key]
-        while stack:
-            for parent in parents[stack.pop()]:
-                if parent in unresolved and parent not in ancestors:
-                    ancestors[parent] = None
-                    stack.append(parent)
-        return list(ancestors)
-
-    cycle = get_ancestors(next(iter(unresolved)))
-    # Move up until every ancestor has the same ancestors, i.e. there is nothing above the cycle.
-    while smaller := next((a for k in cycle if len(a := get_ancestors(k)) < len(cycle)), None):
-        cycle = smaller
-    return cycle
-
-
 def _resolve_cycle(
-    result: Result[Requirement, Candidate, str], cycle: list[str], all_markers: dict[str, Marker]
+    result: Result[Requirement, Candidate, str], cycle: Sequence[str], all_markers: dict[str, Marker]
 ) -> None:
     """Assume that no package in the cycle is needed, then add the conditions under which
     it is, until nothing changes. A path never has to visit a package twice, so there are
@@ -142,18 +160,19 @@ def _build_marker(crit: Criterion[Requirement, Candidate, str], resolved: dict[s
     return marker if marker is not None else get_marker("")
 
 
-def populate_groups(result: Result[Requirement, Candidate, str]) -> None:
+def populate_groups(result: Result[Requirement, Candidate, str], components: Iterable[Sequence[str]]) -> None:
     """Find where the candidates come from by traversing
     the dependency tree back to the top.
     """
-    for key, can in result.mapping.items():
+    resolved: dict[str, set[str]] = {}
+    for component in components:
+        # Packages that depend on each other have the same ancestors, so they have the same groups
         groups: set[str] = set()
-        ancestors = {key}
-        stack = [key]
-        while stack:
-            for req, parent in result.criteria[stack.pop()].information:
+        for key in component:
+            for req, parent in result.criteria[key].information:
                 groups.update(req.groups)
-                if parent and (parent_key := _identify_parent(parent)) not in ancestors:
-                    ancestors.add(parent_key)
-                    stack.append(parent_key)
-        can.req.groups = sorted(groups)
+                if parent:
+                    groups.update(resolved.get(_identify_parent(parent), ()))
+        for key in component:
+            resolved[key] = groups
+            result.mapping[key].req.groups = sorted(groups)

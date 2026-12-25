@@ -1,4 +1,5 @@
 import itertools
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,7 @@ from resolvelib.resolvers import Criterion, RequirementInformation
 from pdm.models.candidates import Candidate
 from pdm.models.markers import get_marker
 from pdm.models.requirements import parse_requirement
-from pdm.resolver.graph import OrderedSet, merge_markers, populate_groups
+from pdm.resolver.graph import OrderedSet, find_components, merge_markers, populate_groups
 
 
 def test_ordered_set():
@@ -46,13 +47,14 @@ def test_metadata_of_circular_dependencies(order):
     }
     result = SimpleNamespace(mapping=candidates, criteria=criteria)
 
-    markers = merge_markers(result)
+    components = find_components(result)
+    markers = merge_markers(result, components)
     for python_version in ("3.9", "3.11", "3.12"):
         env = {"python_version": python_version, "python_full_version": f"{python_version}.0"}
         needed = {name for name, marker in markers.items() if marker.evaluate(env)}
         assert needed == ({"baz"} if python_version == "3.11" else {"foo", "bar", "baz"})
 
-    populate_groups(result)
+    populate_groups(result, components)
     for candidate in candidates.values():
         assert candidate.req.groups == ["default", "old"]
 
@@ -73,6 +75,51 @@ def test_merge_markers_ignores_contradictory_paths():
         "bar": Criterion([], [RequirementInformation(parse_requirement("bar; os_name == 'posix'"), None)], []),
     }
 
-    marker = str(merge_markers(SimpleNamespace(mapping=candidates, criteria=criteria))["foo"])
+    result = SimpleNamespace(mapping=candidates, criteria=criteria)
+    marker = str(merge_markers(result, find_components(result))["foo"])
     assert "os_name" not in marker
     assert get_marker(marker).evaluate({"sys_platform": "linux", "platform_machine": "arm64"})
+
+
+def _make_result(edges):
+    """Build a result from a map of packages to the packages that depend on them, None is the project"""
+    candidates = {name: Candidate(parse_requirement(name), name=name, version="1.0") for name in edges}
+    criteria = {}
+    for name, parents in edges.items():
+        information = []
+        for parent in parents:
+            req = parse_requirement(name)
+            req.groups = ["default"] if parent is None else []
+            information.append(RequirementInformation(req, candidates.get(parent)))
+        criteria[name] = Criterion([], information, [])
+    return SimpleNamespace(mapping=candidates, criteria=criteria)
+
+
+def test_find_components():
+    # Two circles, of which the second depends on the first, with single packages before, between and after
+    result = _make_result(
+        {
+            "g": ["f", "g"],
+            "e": ["d", "f"],
+            "f": ["e"],
+            "d": ["b"],
+            "b": ["a", "c"],
+            "c": ["b"],
+            "a": [None],
+        }
+    )
+    components = [sorted(component) for component in find_components(result)]
+    assert components == [["a"], ["b", "c"], ["d"], ["e", "f"], ["g"]]
+
+
+def test_metadata_of_long_dependency_chain():
+    size = sys.getrecursionlimit() + 100
+    edges = {f"p{i}": [f"p{i + 1}"] for i in range(size)}
+    edges[f"p{size}"] = [None]
+    result = _make_result(edges)
+
+    components = find_components(result)
+    assert components == [[name] for name in reversed(edges)]
+    assert merge_markers(result, components)["p0"].is_any()
+    populate_groups(result, components)
+    assert result.mapping["p0"].req.groups == ["default"]
