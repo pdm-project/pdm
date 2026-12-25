@@ -119,7 +119,7 @@ class Command(BaseCommand):
         if lock_groups and normalize_name(group) not in lock_groups:
             project.core.ui.warn(f"Group [success]{group}[/] isn't in lockfile, skipping lock.")
             return
-        # It may remove the whole group, exclude it from lock groups first
+        # Exclude groups that are in the lockfile but no longer in pyproject.toml
         project_groups = project.iter_groups()
         if lock_groups is not None:
             lock_groups = [g for g in lock_groups if g in project_groups]
