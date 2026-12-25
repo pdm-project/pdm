@@ -247,3 +247,39 @@ def test_requirement_normalizes_pep685_extras_in_identify_and_hash_key(first, se
     assert r1 == r2
     assert hash(r1) == hash(r2)
     assert r1.as_line() == first
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ("git+https://github.com/org/repo-a.git", "git+https://github.com/org/repo-b.git", False),
+        ("https://example.com/a.tar.gz", "https://example.com/b.tar.gz", False),
+        (
+            "git+https://github.com/org/monorepo.git#subdirectory=pkg-a",
+            "git+https://github.com/org/monorepo.git#subdirectory=pkg-b",
+            False,
+        ),
+        ("git+https://github.com/org/repo.git@main", "git+https://github.com/org/repo.git@v1.0", True),
+        ("git+https://github.com/org/repo.git#egg=foo", "git+https://github.com/org/repo.git", True),
+        ("requests>=2.0", "requests<3.0", True),
+    ],
+)
+def test_requirement_matches_unnamed_file_and_vcs_requirements(first, second, expected):
+    assert parse_requirement(first).matches(second) is expected
+
+
+def test_requirement_matches_unnamed_empty_url_returns_false():
+    first = FileRequirement.create(path="./dir-a")
+    assert first.key is None
+    assert not first.url
+    assert first.matches("https://example.com/other.tar.gz") is False
+
+
+def test_add_dependencies_keeps_distinct_unnamed_url_requirements(project):
+    first = "https://example.com/a.tar.gz"
+    second = "https://example.com/b.tar.gz"
+
+    project.add_dependencies([first])
+    project.add_dependencies([second])
+
+    assert project.pyproject.metadata["dependencies"] == [first, second]
