@@ -5,6 +5,7 @@ import pytest
 from resolvelib.resolvers import Criterion, RequirementInformation
 
 from pdm.models.candidates import Candidate
+from pdm.models.markers import get_marker
 from pdm.models.requirements import parse_requirement
 from pdm.resolver.graph import OrderedSet, merge_markers, populate_groups
 
@@ -54,3 +55,24 @@ def test_metadata_of_circular_dependencies(order):
     populate_groups(result)
     for candidate in candidates.values():
         assert candidate.req.groups == ["default", "old"]
+
+
+def test_merge_markers_ignores_contradictory_paths():
+    candidates = {name: Candidate(parse_requirement(name), name=name, version="1.0") for name in ("foo", "bar")}
+    direct = [
+        "foo; sys_platform == 'linux' and platform_machine == 'arm64'",
+        "foo; platform_python_implementation == 'CPython' and platform_machine == 'arm64'",
+        "foo; platform_python_implementation == 'CPython' and sys_platform == 'win32'",
+        "foo; python_version >= '3.10' and sys_platform == 'win32'",
+    ]
+    information = [RequirementInformation(parse_requirement(line), None) for line in direct]
+    # foo is never needed by bar, because the markers contradict each other
+    information.append(RequirementInformation(parse_requirement("foo; os_name == 'nt'"), candidates["bar"]))
+    criteria = {
+        "foo": Criterion([], information, []),
+        "bar": Criterion([], [RequirementInformation(parse_requirement("bar; os_name == 'posix'"), None)], []),
+    }
+
+    marker = str(merge_markers(SimpleNamespace(mapping=candidates, criteria=criteria))["foo"])
+    assert "os_name" not in marker
+    assert get_marker(marker).evaluate({"sys_platform": "linux", "platform_machine": "arm64"})

@@ -135,7 +135,10 @@ def _build_marker(crit: Criterion[Requirement, Candidate, str], resolved: dict[s
             parent_marker = resolved[_identify_parent(parent)]
         merged = this_marker & parent_marker
         # Use 'or' to connect metasets inherited from different parents.
-        marker = (marker | merged) if marker is not None else merged  # type: ignore[operator]
+        if marker is None or marker.is_empty():
+            marker = merged
+        elif not merged.is_empty():
+            marker = marker | merged
     return marker if marker is not None else get_marker("")
 
 
