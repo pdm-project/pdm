@@ -34,9 +34,10 @@ def _requirement_before_options(line: str) -> str:
     """Drop unquoted `` -`` options; keep quoted paths that contain `` - ``."""
     in_single = in_double = False
     for i, ch in enumerate(line):
-        if ch == "'" and not in_double:
+        can_open = i == 0 or line[i - 1].isspace() or line[i - 1] in "=(<>;,"
+        if ch == "'" and not in_double and (in_single or can_open):
             in_single = not in_single
-        elif ch == '"' and not in_single:
+        elif ch == '"' and not in_single and (in_double or can_open):
             in_double = not in_double
         elif not in_single and not in_double and ch.isspace() and line.startswith("-", i + 1):
             return line[:i].strip()

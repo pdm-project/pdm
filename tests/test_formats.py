@@ -1716,6 +1716,18 @@ def test_export_pylock_archive_subdirectory(project, pdm, tmp_path, pypi_indexes
         ("requests==2.31.0\t--hash=sha256:abcdef", "requests==2.31.0"),
         ('"./foo\t-bar"\t--hash=sha256:abc', '"./foo\t-bar"'),
         ("'./foo\t-bar'\t--hash=sha256:abc", "'./foo\t-bar'"),
+        (
+            "demo @ https://example.org/team's/demo.zip\t--hash=sha256:abc",
+            "demo @ https://example.org/team's/demo.zip",
+        ),
+        (
+            "demo @ https://example.org/team's/demo.zip --hash=sha256:abc",
+            "demo @ https://example.org/team's/demo.zip",
+        ),
+        (
+            "pkg; sys_platform=='linux -x'\t--hash=sha256:abc",
+            "pkg; sys_platform=='linux -x'",
+        ),
     ],
 )
 def test_requirement_before_options_strips_tab_separated_options(line, expected):
@@ -1727,3 +1739,11 @@ def test_import_requirements_strips_tab_separated_options(project, tmp_path):
     req_file.write_text("requests==2.31.0\t--hash=sha256:abcdef\n", encoding="utf-8")
     result, _ = requirements.convert(project, str(req_file), ns())
     assert result["dependencies"] == ["requests==2.31.0"]
+
+
+def test_import_requirements_strips_tab_option_after_url_with_apostrophe(project, tmp_path):
+    req = "demo @ https://example.org/team's/demo.zip"
+    req_file = tmp_path / "requirements.txt"
+    req_file.write_text(req + "\t--hash=sha256:" + "a" * 64 + "\n", encoding="utf-8")
+    result, _ = requirements.convert(project, str(req_file), ns())
+    assert result["dependencies"] == [req]
