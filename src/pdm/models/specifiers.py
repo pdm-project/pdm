@@ -136,7 +136,13 @@ class PySpecSet(SpecifierSet):
                 start = start.bump()
             if not right.include_min:
                 end = end.bump()
-            parts.extend(f"!={v}" for v in cls._populate_version_range(start, end))
+            excluded = [str(v) for v in cls._populate_version_range(start, end)]
+            # Keep the wildcards, since they exclude the pre-releases as well
+            if excluded and len(left.max.release) > 3 and not left.include_max and excluded[0] == str(start):
+                excluded[0] += ".*"
+            if excluded and len(right.min.release) > 3 and right.include_min and excluded[-1].count(".") == 2:
+                excluded[-1] = excluded[-1].removesuffix(".*") + ".*"
+            parts.extend(f"!={v}" for v in excluded)
         return ",".join(parts)
 
     def __repr__(self) -> str:

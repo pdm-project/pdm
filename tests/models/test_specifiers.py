@@ -197,5 +197,17 @@ def test_pyspec_union_with_gap_across_major_versions(left, right, included, excl
     assert not any(result.contains(v) for v in excluded)
 
 
-def test_pyspec_and_op_with_patch_wildcard_exclusion():
-    assert str(PySpecSet("!=3.9.7.*") & PySpecSet(">=3.9")) == "!=3.9.7,>=3.9"
+@pytest.mark.parametrize(
+    "excluded,expected",
+    [
+        ("!=3.9.7.*", "!=3.9.7.*,>=3.9"),
+        ("!=3.9.7.*,!=3.9.8.*", "!=3.9.7.*,!=3.9.8.*,>=3.9"),
+        ("!=3.9.7.*,!=3.9.8", "!=3.9.7.*,!=3.9.8,>=3.9"),
+        ("!=3.9.7.*,!=3.10.*", "!=3.10.*,!=3.9.7.*,>=3.9"),
+    ],
+)
+def test_pyspec_and_op_with_patch_wildcard_exclusion(excluded, expected):
+    result = PySpecSet(excluded) & PySpecSet(">=3.9")
+    assert str(result) == expected
+    assert PySpecSet(str(result)) == result
+    assert not result.contains("3.9.7rc1")
