@@ -486,3 +486,40 @@ def test_resolve_record_markers(resolve, repository, project):
 )
 def test_requirement_from_override(name, value, output):
     assert get_requirement_from_override(name, value) == output
+
+
+@pytest.mark.parametrize("strategy", ["all", "reuse"])
+@pytest.mark.parametrize(
+    "requirements",
+    [
+        ["foo; python_version >= '3.10'", "foo"],
+        ["foo", "foo; python_version >= '3.10'"],
+        ["foo; python_version >= '3.10'", "bar"],
+        ["foo[x]; python_version >= '3.10'", "foo[x]"],
+    ],
+)
+def test_same_package_with_different_python_markers(resolve, repository, requirements, strategy):
+    repository.add_candidate("foo", "1.0", ">=3.8")
+    repository.add_dependencies(
+        "foo", "1.0", ["backport; python_version < '3.10'", "backport; python_version < '3.10' and extra == 'x'"]
+    )
+    repository.add_candidate("foo", "2.0", ">=3.10")
+    repository.add_dependencies("foo", "2.0", [])
+    repository.add_candidate("backport", "1.0")
+    repository.add_candidate("bar", "1.0")
+    repository.add_dependencies("bar", "1.0", ["foo"])
+
+    result = resolve(requirements, ">=3.8", inherit_metadata=True, strategy=strategy, tracked_names=())
+    assert result["foo"].version == "1.0"
+    assert result["backport"].req.marker.matches(EnvSpec.from_spec("==3.9.0", "linux", "cpython"))
+
+
+def test_same_package_covering_all_python_versions_in_parts(resolve, repository):
+    repository.add_candidate("foo", "1.0", ">=3.8")
+    repository.add_dependencies("foo", "1.0", ["old; python_version < '3.10'", "new; python_version >= '3.10'"])
+    repository.add_candidate("old", "1.0")
+    repository.add_candidate("new", "1.0")
+
+    result = resolve(["foo; python_version < '3.10'", "foo; python_version >= '3.10'"], ">=3.8")
+    assert result["foo"].version == "1.0"
+    assert {"old", "new"} <= result.keys()

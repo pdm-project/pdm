@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import copy
 import dataclasses
+import operator
 import os
 from collections import defaultdict
 from collections.abc import Callable
-from functools import cached_property
+from functools import cached_property, reduce
 from typing import TYPE_CHECKING
 
 from packaging.specifiers import InvalidSpecifier
@@ -216,6 +218,20 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
             req = dataclasses.replace(candidate.req, extras=extras)
             yield Candidate(req, name=candidate.name, version=candidate.version)
 
+    @staticmethod
+    def _cover_python_ranges(requirement: Requirement, requirements: Iterable[Requirement]) -> Requirement:
+        """Return the requirement with a Python range that covers all the given requirements.
+
+        The same package can be required more than once with different Python markers. The candidate
+        must work, and have its dependencies collected, for all of the Python versions involved.
+        """
+        requires_python = reduce(operator.or_, (r.requires_python for r in requirements))
+        if requires_python == requirement.requires_python:
+            return requirement
+        requirement = copy.copy(requirement)
+        requirement.requires_python = requires_python
+        return requirement
+
     def _find_candidates(self, requirement: Requirement) -> Iterable[Candidate]:
         if not requirement.is_named and not isinstance(self.repository, LockedRepository):
             can = Candidate(requirement)
@@ -295,7 +311,7 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
             reqs = list(requirements[identifier])
             if not reqs:
                 return iter(())
-            original_req = min(reqs, key=self.requirement_preference)
+            original_req = self._cover_python_ranges(min(reqs, key=self.requirement_preference), reqs)
             bare_name, extras = strip_extras(identifier)
             if extras and bare_name in requirements:
                 # We should consider the requirements for both foo and foo[extra]
@@ -307,7 +323,7 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                     for can in workspace_candidates
                     if can not in incompat and all(self.is_satisfied_by(r, can) for r in reqs)
                 )
-            candidates = self._find_candidates(reqs[0])
+            candidates = self._find_candidates(self._cover_python_ranges(reqs[0], reqs))
             return (
                 # In some cases we will use candidates from the bare requirement,
                 # this will miss the extra dependencies if any. So we associate the original
@@ -332,6 +348,14 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
             return is_python_satisfied_by(requirement, candidate)
         elif (name := candidate.identify()) in self.overrides or strip_extras(name)[0] in self.overrides:
             return True
+        python_range = requirement.requires_python
+        if (
+            requirement.identify() == name
+            and not python_range.is_empty()
+            and not python_range.is_subset(candidate.req.requires_python)
+        ):
+            # The dependencies of the candidate were collected for a narrower Python range
+            return False
         if not requirement.is_named:
             if candidate.req.is_named:
                 return False
@@ -460,8 +484,10 @@ class ReusePinProvider(BaseProvider):
                 return
             requested_req = next(filter(lambda r: r.is_named, requirements[identifier]), None)
             for pin in self.iter_reuse_candidates(identifier, requested_req):
-                if identifier not in self.overrides and pin.req.is_named:
-                    pin = pin.copy_with(min(requirements[identifier], key=self.requirement_preference))
+                if identifier not in self.overrides:
+                    reqs = list(requirements[identifier])
+                    pin_req = min(reqs, key=self.requirement_preference) if pin.req.is_named else pin.req
+                    pin = pin.copy_with(self._cover_python_ranges(pin_req, reqs))
                 incompat = list(incompatibilities[identifier])
                 pin._preferred = True  # type: ignore[attr-defined]
                 if pin not in incompat and all(self.is_satisfied_by(r, pin) for r in requirements[identifier]):
