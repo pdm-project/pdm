@@ -12,7 +12,7 @@ from pdm.models.requirements import FileRequirement, Requirement, strip_extras
 from pdm.models.specifiers import PySpecSet
 from pdm.project.lockfile import FLAG_DIRECT_MINIMAL_VERSIONS, FLAG_INHERIT_METADATA
 from pdm.resolver.base import Resolution, Resolver
-from pdm.resolver.graph import merge_markers, populate_groups
+from pdm.resolver.graph import merge_markers, populate_groups, remove_unreachable
 from pdm.resolver.python import PythonRequirement
 from pdm.resolver.reporters import LockReporter, RichLockReporter
 from pdm.utils import normalize_name
@@ -66,9 +66,9 @@ class RLResolver(Resolver):
         return Resolution(packages, self.requested_groups)
 
     def _do_resolve(self) -> dict[str, Candidate]:
-        from resolvelib import Resolver as _Resolver
+        from resolvelib.resolvers import Resolution as _Resolution
 
-        resolver = _Resolver(self.provider, self.reporter)
+        resolver = _Resolution(self.provider, self.reporter)
         provider = self.provider
         repository = self.provider.repository
         target = self.target
@@ -84,6 +84,7 @@ class RLResolver(Resolver):
                 verbosity=termui.Verbosity.NORMAL,
             )
 
+        remove_unreachable(result)
         mapping = cast(dict[str, Candidate], result.mapping)
         mapping.pop("python", None)
 

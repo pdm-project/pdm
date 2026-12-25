@@ -523,3 +523,40 @@ def test_same_package_covering_all_python_versions_in_parts(resolve, repository)
     result = resolve(["foo; python_version < '3.10'", "foo; python_version >= '3.10'"], ">=3.8")
     assert result["foo"].version == "1.0"
     assert {"old", "new"} <= result.keys()
+
+
+def test_same_package_with_different_platform_and_python_markers(resolve, repository):
+    repository.add_candidate("foo", "1.0", ">=3.8")
+    repository.add_dependencies("foo", "1.0", ["backport<2; sys_platform == 'linux' and python_version < '3.10'"])
+    repository.add_candidate("backport", "1.0")
+    repository.add_candidate("backport", "2.0")
+    requirements = [
+        "foo; sys_platform == 'linux' and python_version >= '3.10'",
+        "foo; sys_platform == 'win32' and python_version < '3.10'",
+        "backport>=2",
+    ]
+
+    # The dependency on backport<2 is never needed
+    result = resolve(requirements, ">=3.8", inherit_metadata=True)
+    assert result["backport"].version == "2.0"
+
+    # It is needed as soon as another package requires foo without a marker
+    repository.add_candidate("bar", "1.0")
+    repository.add_dependencies("bar", "1.0", ["foo"])
+    result = resolve([*requirements[:2], "bar"], ">=3.8", inherit_metadata=True)
+    assert result["backport"].version == "1.0"
+
+
+@pytest.mark.parametrize(
+    "root,nested", [("foo; python_version >= '3.10'", "foo"), ("foo", "foo<2")], ids=["python-range", "version"]
+)
+def test_resolve_circular_dependencies_of_package_pinned_again(resolve, repository, root, nested):
+    for version in ("1.0", "2.0"):
+        repository.add_candidate("foo", version)
+        repository.add_dependencies("foo", version, ["circle-a; python_version >= '3.10'"])
+    for name, dependency in {"circle-a": "circle-b", "circle-b": "circle-a", "top": "nested", "nested": nested}.items():
+        repository.add_candidate(name, "1.0")
+        repository.add_dependencies(name, "1.0", [dependency])
+
+    result = resolve([root, "top"], ">=3.8", inherit_metadata=True)
+    assert set(result) == {"foo", "top", "nested", "circle-a", "circle-b"}

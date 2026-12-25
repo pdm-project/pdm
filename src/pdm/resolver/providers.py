@@ -5,7 +5,7 @@ import dataclasses
 import operator
 import os
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from functools import cached_property, reduce
 from typing import TYPE_CHECKING
 
@@ -219,7 +219,7 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
             yield Candidate(req, name=candidate.name, version=candidate.version)
 
     @staticmethod
-    def _cover_python_ranges(requirement: Requirement, requirements: Iterable[Requirement]) -> Requirement:
+    def _cover_python_ranges(requirement: Requirement, requirements: Collection[Requirement]) -> Requirement:
         """Return the requirement with a Python range that covers all the given requirements.
 
         The same package can be required more than once with different Python markers. The candidate
@@ -230,7 +230,25 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
             return requirement
         requirement = copy.copy(requirement)
         requirement.requires_python = requires_python
+        requirement.combined_from = tuple(requirements)
         return requirement
+
+    @staticmethod
+    def _is_range_covered(requirement: Requirement, by: Requirement) -> bool:
+        """Whether the dependencies collected for the second requirement are enough for the first one"""
+        if not requirement.requires_python.is_subset(by.requires_python):
+            return False
+        if not by.combined_from:
+            return True
+        # Dependencies have been skipped based on the markers as well.
+        for req in by.combined_from:
+            if requirement.requires_python.is_subset(req.requires_python) and (
+                req.marker is None
+                or requirement.marker == req.marker
+                or (requirement.marker is not None and requirement.marker & req.marker == requirement.marker)
+            ):
+                return True
+        return False
 
     def _find_candidates(self, requirement: Requirement) -> Iterable[Candidate]:
         if not requirement.is_named and not isinstance(self.repository, LockedRepository):
@@ -352,7 +370,7 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
         if (
             requirement.identify() == name
             and not python_range.is_empty()
-            and not python_range.is_subset(candidate.req.requires_python)
+            and not self._is_range_covered(requirement, candidate.req)
         ):
             # The dependencies of the candidate were collected for a narrower Python range
             return False
@@ -412,10 +430,21 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                 if marker.is_empty():
                     continue
                 dep = dataclasses.replace(dep, marker=None if marker.is_any() else marker)
+            python_range = candidate.req.requires_python
+            if candidate.req.combined_from:
+                # Only consider the Python versions for which the markers can match at the same time.
+                ranges = [
+                    req.requires_python
+                    for req in candidate.req.combined_from
+                    if not (dep.marker and req.marker and (dep.marker & req.marker).is_empty())
+                ]
+                if not ranges:
+                    continue
+                python_range = reduce(operator.or_, ranges)
             if (
                 dep.requires_python
                 & requires_python
-                & candidate.req.requires_python
+                & python_range
                 & PySpecSet(self.repository.env_spec.requires_python)
             ).is_empty():
                 continue
@@ -423,7 +452,7 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                 continue
             if dep.identify() in self.excludes:
                 continue
-            dep.requires_python &= candidate.req.requires_python
+            dep.requires_python &= python_range
             valid_deps.append(dep)
         # A candidate contributes to the Python requirements only when:
         # It isn't an optional dependency, or the requires-python doesn't cover

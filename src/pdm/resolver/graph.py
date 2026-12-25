@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING, TypeVar, overload
 from pdm.models.markers import Marker, get_marker
 
 if TYPE_CHECKING:
-    from resolvelib.resolvers import Criterion, Result
+    from resolvelib.resolvers import Criterion
+    from resolvelib.structs import State
 
     from pdm.models.candidates import Candidate
     from pdm.models.requirements import Requirement
@@ -54,7 +55,34 @@ def _identify_parent(parent: Candidate | None) -> str | None:
     return parent.identify() if parent else None
 
 
-def merge_markers(result: Result[Requirement, Candidate, str]) -> dict[str, Marker]:
+def remove_unreachable(state: State[Requirement, Candidate, str]) -> None:
+    """Remove the candidates that are no longer required by anything reachable from the top.
+
+    The resolver of resolvelib does the same, but it recurses endlessly on circular dependencies
+    if one of the packages in the circle has been pinned again.
+    """
+    keys = {id(candidate): key for key, candidate in state.mapping.items()}
+    children: dict[str | None, list[str]] = {}
+    for key, crit in state.criteria.items():
+        for parent in crit.iter_parent():
+            if parent is None:
+                children.setdefault(None, []).append(key)
+            elif id(parent) in keys:
+                children.setdefault(keys[id(parent)], []).append(key)
+
+    reachable: set[str] = set()
+    stack = children.get(None, [])[:]
+    while stack:
+        key = stack.pop()
+        if key not in reachable:
+            reachable.add(key)
+            stack.extend(children.get(key, ()))
+    for key in list(state.mapping):
+        if key not in reachable:
+            del state.mapping[key]
+
+
+def merge_markers(result: State[Requirement, Candidate, str]) -> dict[str, Marker]:
     """Traverse through the parent dependencies till the top
     and merge any requirement markers on the path.
     Return a map of Metaset for each candidate.
@@ -119,7 +147,7 @@ def _build_marker(
     return marker if marker is not None else get_marker("")
 
 
-def populate_groups(result: Result[Requirement, Candidate, str]) -> None:
+def populate_groups(result: State[Requirement, Candidate, str]) -> None:
     """Find where the candidates come from by traversing
     the dependency tree back to the top.
     """

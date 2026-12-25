@@ -87,6 +87,8 @@ class Requirement:
 
     def __post_init__(self) -> None:
         self.requires_python = self.marker.split_pyspec()[1] if self.marker else PySpecSet()
+        # The requirements of the same package that the Python range is combined from, if any
+        self.combined_from: tuple[Requirement, ...] = ()
 
     @property
     def project_name(self) -> str | None:
