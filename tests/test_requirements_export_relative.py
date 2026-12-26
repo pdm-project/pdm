@@ -1,4 +1,5 @@
 from argparse import Namespace
+import shlex
 
 from pdm.formats import requirements
 from pdm.models.requirements import parse_requirement
@@ -177,5 +178,30 @@ def test_export_editable_subdirectory_keeps_dot_path(project):
     result = requirements.export(project, [req], options)
 
     assert "-e ." in result.splitlines()
+    assert "file://" not in result
+    assert "#subdirectory=" not in result
+
+
+def test_export_editable_local_subdirectory_with_apostrophe_quotes_path(project):
+    """Paths containing quote characters must be quoted so pip's shlex.split parses them."""
+    parent = project.root / "packages" / "O'Brien"
+    package = parent / "pkg-core"
+    package.mkdir(parents=True)
+    package.joinpath("pyproject.toml").write_text(
+        '[project]\nname = "pkg-core"\nversion = "0.1.0"\n',
+        encoding="utf-8",
+    )
+
+    with cd(project.root):
+        req = parse_requirement(f"pkg-core @ {parent.as_uri()}#subdirectory=pkg-core", True)
+        req.relocate(project.backend)
+
+    options = Namespace(expandvars=False, hashes=False, editable_self=False)
+    options.self = False
+    result = requirements.export(project, [req], options)
+
+    editable_lines = [line for line in result.splitlines() if line.startswith("-e ")]
+    assert len(editable_lines) == 1
+    assert shlex.split(editable_lines[0]) == ["-e", "./packages/O'Brien/pkg-core"]
     assert "file://" not in result
     assert "#subdirectory=" not in result

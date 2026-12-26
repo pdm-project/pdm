@@ -272,7 +272,7 @@ def _editable_local_requirement_line(req: FileRequirement) -> str | None:
         path = _prefix_export_path(path)
     extras = f"[{','.join(sorted(req.extras))}]" if req.extras else ""
     target = f"{path}{extras}"
-    if any(ch.isspace() for ch in target):
+    if any(ch.isspace() or ch in ("'", '"') for ch in target):
         target = shlex.quote(target)
     marker = f" {req._format_marker()}" if req.marker else ""
     return f"-e {target}{marker}"
