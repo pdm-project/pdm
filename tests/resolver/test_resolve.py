@@ -7,6 +7,7 @@ from pdm.models.markers import EnvSpec
 from pdm.models.requirements import parse_requirement
 from pdm.models.specifiers import PySpecSet
 from pdm.project.lockfile import FLAG_DIRECT_MINIMAL_VERSIONS, FLAG_INHERIT_METADATA
+from pdm.resolver.providers import BaseProvider
 from pdm.resolver.reporters import LockReporter
 from pdm.utils import get_requirement_from_override
 from tests import FIXTURES
@@ -560,3 +561,47 @@ def test_resolve_circular_dependencies_of_package_pinned_again(resolve, reposito
 
     result = resolve([root, "top"], ">=3.8", inherit_metadata=True)
     assert set(result) == {"foo", "top", "nested", "circle-a", "circle-b"}
+
+
+@pytest.mark.parametrize("platforms", [("win32", "linux"), ("linux", "win32")], ids=["win32-first", "linux-first"])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("python_marker", ["", " and python_version >= '3.10'"], ids=["all", "py310"])
+def test_same_package_on_different_platforms(resolve, repository, platforms, nested, python_marker):
+    repository.add_candidate("foo", "1.0")
+    repository.add_dependencies("foo", "1.0", ["child; sys_platform == 'linux'"])
+    repository.add_candidate("child", "1.0")
+    first, second = (f"foo; sys_platform == '{platform}'{python_marker}" for platform in platforms)
+    if nested:
+        repository.add_candidate("bar", "1.0")
+        repository.add_dependencies("bar", "1.0", [second])
+        second = "bar"
+
+    # The Python ranges are the same, but the child is only needed on one of the platforms
+    result = resolve([first, second], ">=3.8", inherit_metadata=True)
+    env = {"python_version": "3.11", "python_full_version": "3.11.0"}
+    assert result["child"].req.marker.evaluate({**env, "sys_platform": "linux"})
+    assert not result["child"].req.marker.evaluate({**env, "sys_platform": "win32"})
+
+
+@pytest.mark.parametrize(
+    "requirement,covered",
+    [
+        ("foo; sys_platform == 'linux' and python_version < '3.10'", True),
+        # Only the two linux requirements together cover all Python versions
+        ("foo; sys_platform == 'linux'", True),
+        ("foo; sys_platform == 'linux' and python_version >= '3.9'", True),
+        ("foo; sys_platform == 'win32' and python_version >= '3.12'", True),
+        ("foo; sys_platform == 'win32'", False),
+        ("foo; python_version >= '3.12'", False),
+        ("foo; sys_platform == 'darwin'", False),
+        ("foo", False),
+    ],
+)
+def test_combined_requirement_covers_environments(requirement, covered):
+    requirements = [
+        parse_requirement("foo; sys_platform == 'linux' and python_version < '3.10'"),
+        parse_requirement("foo; sys_platform == 'linux' and python_version >= '3.10'"),
+        parse_requirement("foo; sys_platform == 'win32' and python_version >= '3.10'"),
+    ]
+    combined = BaseProvider._cover_python_ranges(requirements[0], requirements)
+    assert BaseProvider._is_range_covered(parse_requirement(requirement), combined) is covered

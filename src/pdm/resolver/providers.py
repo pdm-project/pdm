@@ -16,6 +16,7 @@ from resolvelib.resolvers import Criterion
 
 from pdm.exceptions import CandidateNotFound, InvalidPyVersion, RequirementError
 from pdm.models.candidates import Candidate
+from pdm.models.markers import Marker, get_marker
 from pdm.models.repositories import LockedRepository
 from pdm.models.requirements import FileRequirement, Requirement, VcsRequirement, parse_requirement, strip_extras
 from pdm.models.specifiers import PySpecSet
@@ -239,16 +240,21 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
         if not requirement.requires_python.is_subset(by.requires_python):
             return False
         if not by.combined_from:
+            # Dependencies are only skipped because of the platform if the Python range is combined,
+            # see `get_dependencies()`. Otherwise they have been collected for all platforms.
             return True
-        # Dependencies have been skipped based on the markers as well.
-        for req in by.combined_from:
-            if requirement.requires_python.is_subset(req.requires_python) and (
-                req.marker is None
-                or requirement.marker == req.marker
-                or (requirement.marker is not None and requirement.marker & req.marker == requirement.marker)
-            ):
-                return True
-        return False
+        if any(r == requirement and r.requires_python == requirement.requires_python for r in by.combined_from):
+            return True
+
+        def get_environments(req: Requirement) -> Marker:
+            # The Python range can be narrower than the marker, because it is limited by the parent's
+            python_marker = get_marker(req.requires_python.as_marker_string())
+            return python_marker & req.marker if req.marker else python_marker
+
+        combined_from = (r for r in by.combined_from if not r.requires_python.is_empty())
+        covered = reduce(operator.or_, map(get_environments, combined_from))
+        environments = get_environments(requirement)
+        return environments & covered == environments
 
     def _find_candidates(self, requirement: Requirement) -> Iterable[Candidate]:
         if not requirement.is_named and not isinstance(self.repository, LockedRepository):
