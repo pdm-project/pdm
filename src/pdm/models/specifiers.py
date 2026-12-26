@@ -112,6 +112,12 @@ class PySpecSet(SpecifierSet):
         """Return True if the specifierset accepts all versions."""
         return self._logic.is_any()
 
+    def contains(self, item: Any, prereleases: bool | None = None, installed: bool | None = None) -> bool:
+        if not super().contains(item, prereleases, installed):
+            return False
+        # The `!=` specifiers only exclude the released Python versions in a gap
+        return not isinstance(self._logic, UnionSpecifier) or self._logic.contains(item, True)
+
     @classmethod
     def _normalize(cls, spec: VersionSpecifier) -> str:
         if spec.is_empty():

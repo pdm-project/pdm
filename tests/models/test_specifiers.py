@@ -1,6 +1,7 @@
 import pytest
 
 from pdm.exceptions import InvalidPyVersion
+from pdm.models.markers import get_marker
 from pdm.models.specifiers import PySpecSet, _convert_spec, _fix_py4k, get_specifier
 from pdm.models.versions import Version
 
@@ -211,3 +212,16 @@ def test_pyspec_and_op_with_patch_wildcard_exclusion(excluded, expected):
     assert str(result) == expected
     assert PySpecSet(str(result)) == result
     assert not result.contains("3.9.7rc1")
+
+
+@pytest.mark.parametrize("right", ["3.14", "4.0"])
+def test_pyspec_union_with_gap_without_released_versions(right):
+    minor = 13 if right == "3.14" else PySpecSet.PY_MAX_MINOR_VERSION[Version("3")]
+    last_patch = PySpecSet.PY_MAX_MINOR_VERSION[Version(f"3.{minor}")]
+    marker = get_marker(f"python_full_version <= '3.{minor}.{last_patch}' or python_version >= '{right}'")
+    _, result = marker.split_pyspec()
+    assert not result.is_any()
+    assert result.contains(f"3.{minor}.{last_patch}")
+    assert result.contains(f"{right}.0")
+    assert not result.contains(f"3.{minor}.{last_patch + 1}")
+    assert get_marker(result.as_marker_string()) == marker
