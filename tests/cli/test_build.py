@@ -229,3 +229,30 @@ def test_uv_build_filters_artifacts(tmp_path, mocker, verbose, sdist, wheel, ver
         artifacts=[expected_artifact],
         config_settings={"key": "value"},
     )
+
+
+@pytest.mark.parametrize(
+    ("use_dir", "expected_var"),
+    [(False, "SSL_CERT_FILE"), (True, "SSL_CERT_DIR")],
+)
+def test_build_propagates_ca_certs_to_subprocess(project, mocker, monkeypatch, tmp_path, use_dir, expected_var):
+    from pdm.builders.base import EnvBuilder
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    ca_path = str(tmp_path) if use_dir else str(tmp_path / "ca.pem")
+    project.global_config["pypi.ca_certs"] = ca_path
+    mock_log = mocker.patch("pdm.builders.base.log_subprocessor")
+
+    builder = EnvBuilder(project.root, project.environment)
+    builder.subprocess_runner(["python", "-c", "pass"])
+
+    extra_environ = mock_log.call_args.kwargs["extra_environ"]
+    assert extra_environ[expected_var] == ca_path
+    other_var = "SSL_CERT_DIR" if expected_var == "SSL_CERT_FILE" else "SSL_CERT_FILE"
+    assert other_var not in extra_environ
+
+    monkeypatch.setenv(expected_var, str(tmp_path / "existing.pem"))
+    mock_log.reset_mock()
+    builder.subprocess_runner(["python", "-c", "pass"])
+    assert expected_var not in mock_log.call_args.kwargs["extra_environ"]
