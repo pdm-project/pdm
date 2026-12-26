@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, TypeVar, overload
+
+from dep_logic.markers import EmptyMarker
 
 from pdm.models.markers import Marker, get_marker
 
@@ -54,58 +56,94 @@ def _identify_parent(parent: Candidate | None) -> str | None:
     return parent.identify() if parent else None
 
 
-def merge_markers(result: Result[Requirement, Candidate, str]) -> dict[str, Marker]:
+def find_components(result: Result[Requirement, Candidate, str]) -> list[list[str]]:
+    """Split the packages into groups that all depend on each other, parents first.
+
+    A package without circular dependencies is a group on its own. These are the strongly
+    connected components of the graph, found by Tarjan's algorithm. It is iterative so that
+    long dependency chains can't exceed the recursion limit.
+    """
+    parents = {
+        k: OrderedSet(_identify_parent(p) for p in result.criteria[k].iter_parent() if p) for k in result.mapping
+    }
+    components: list[list[str]] = []
+    indices: dict[str, int] = {}
+    low: dict[str, int] = {}
+    # Packages that are visited but not in a component yet
+    pending: dict[str, None] = {}
+
+    for root, root_parents in parents.items():
+        if root in indices:
+            continue
+        frames: list[tuple[str, Iterator[str]]] = [(root, iter(root_parents))]
+        while frames:
+            key, remaining = frames[-1]
+            if key not in indices:
+                indices[key] = low[key] = len(indices)
+                pending[key] = None
+            for parent in remaining:
+                if parent not in parents:
+                    continue
+                if parent not in indices:
+                    frames.append((parent, iter(parents[parent])))
+                    break
+                if parent in pending:
+                    low[key] = min(low[key], indices[parent])
+            else:
+                frames.pop()
+                if frames:
+                    caller = frames[-1][0]
+                    low[caller] = min(low[caller], low[key])
+                if low[key] == indices[key]:
+                    component: list[str] = []
+                    while key in pending:
+                        component.append(pending.popitem()[0])
+                    components.append(component[::-1])
+    return components
+
+
+def merge_markers(
+    result: Result[Requirement, Candidate, str], components: Iterable[Sequence[str]]
+) -> dict[str, Marker]:
     """Traverse through the parent dependencies till the top
     and merge any requirement markers on the path.
     Return a map of Metaset for each candidate.
     """
     all_markers: dict[str, Marker] = {}
-    unresolved = OrderedSet(result.mapping)
-    circular: dict[str, OrderedSet[str]] = {}
-
-    while unresolved:
-        new_markers: dict[str, Marker] = {}
-        for k in unresolved:
-            crit = result.criteria[k]
-            keep_unresolved = circular.get(k) or OrderedSet()
-            # All parents must be resolved first
-            if any(p and _identify_parent(p) in (unresolved - keep_unresolved) for p in crit.iter_parent()):
-                continue
-            new_markers[k] = _build_marker(crit, all_markers, keep_unresolved)
-
-        if new_markers:
-            all_markers.update(new_markers)
-            unresolved -= new_markers  # type: ignore[assignment,operator]
+    for component in components:
+        if len(component) == 1:
+            # A dependency of a package on itself adds nothing to its marker
+            (key,) = component
+            all_markers[key] = _build_marker(result.criteria[key], all_markers)
         else:
-            # No progress, there are likely circular dependencies.
-            # Pick one package and keep its parents unresolved now, we will get into it
-            # after all others are resolved.
-            package = next((p for p in unresolved if p not in circular), None)
-            if not package:
-                break
-            crit = result.criteria[package]
-            unresolved_parents = OrderedSet(
-                filter(
-                    lambda p: p in unresolved and p != package,
-                    (_identify_parent(p) for p in crit.iter_parent() if p),
-                )
-            )
-            circular[package] = unresolved_parents
-
-    for key in circular:
-        crit = result.criteria[key]
-        all_markers[key] = _build_marker(crit, all_markers, set())
-
+            _resolve_cycle(result, component, all_markers)
     return all_markers
 
 
-def _build_marker(
-    crit: Criterion[Requirement, Candidate, str], resolved: dict[str, Marker], keep_unresolved: AbstractSet[str]
-) -> Marker:
+def _resolve_cycle(
+    result: Result[Requirement, Candidate, str], cycle: Sequence[str], all_markers: dict[str, Marker]
+) -> None:
+    """Assume that no package in the cycle is needed, then add the conditions under which
+    it is, until nothing changes. A path never has to visit a package twice, so there are
+    at most as many rounds as packages.
+    """
+    all_markers.update(dict.fromkeys(cycle, Marker(EmptyMarker())))
+    for _ in cycle:
+        changed = False
+        for k in cycle:
+            marker = _build_marker(result.criteria[k], all_markers)
+            if marker != all_markers[k]:
+                all_markers[k] = marker
+                changed = True
+        if not changed:
+            break
+
+
+def _build_marker(crit: Criterion[Requirement, Candidate, str], resolved: dict[str, Marker]) -> Marker:
     marker = None
 
     for r, parent in crit.information:
-        if parent and ((k := _identify_parent(parent)) in keep_unresolved or k not in resolved):
+        if parent and _identify_parent(parent) not in resolved:
             continue
         this_marker = r.marker if r.marker is not None else get_marker("")
         # Use 'and' to connect markers inherited from parent.
@@ -115,28 +153,26 @@ def _build_marker(
             parent_marker = resolved[_identify_parent(parent)]
         merged = this_marker & parent_marker
         # Use 'or' to connect metasets inherited from different parents.
-        marker = (marker | merged) if marker is not None else merged  # type: ignore[operator]
+        if marker is None or marker.is_empty():
+            marker = merged
+        elif not merged.is_empty():
+            marker = marker | merged
     return marker if marker is not None else get_marker("")
 
 
-def populate_groups(result: Result[Requirement, Candidate, str]) -> None:
+def populate_groups(result: Result[Requirement, Candidate, str], components: Iterable[Sequence[str]]) -> None:
     """Find where the candidates come from by traversing
     the dependency tree back to the top.
     """
-
     resolved: dict[str, set[str]] = {}
-
-    def get_candidate_groups(key: str) -> set[str]:
-        if key in resolved:
-            return resolved[key]
-        res = resolved[key] = set()
-        crit = result.criteria[key]
-        for req, parent in crit.information:
-            res.update(req.groups)
-            if parent is not None:
-                pkey = _identify_parent(parent)
-                res.update(get_candidate_groups(pkey))
-        return res
-
-    for k, can in result.mapping.items():
-        can.req.groups = sorted(get_candidate_groups(k))
+    for component in components:
+        # Packages that depend on each other have the same ancestors, so they have the same groups
+        groups: set[str] = set()
+        for key in component:
+            for req, parent in result.criteria[key].information:
+                groups.update(req.groups)
+                if parent:
+                    groups.update(resolved.get(_identify_parent(parent), ()))
+        for key in component:
+            resolved[key] = groups
+            result.mapping[key].req.groups = sorted(groups)
