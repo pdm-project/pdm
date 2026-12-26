@@ -127,7 +127,7 @@ def test_add_editable_package(project, working_set, pdm):
 
     group = project.pyproject.dev_dependencies["dev"]
     assert group == ["-e git+https://github.com/test-root/demo.git#egg=demo"]
-    assert not project.pyproject.dependency_groups
+    assert project.pyproject.dependency_groups == {"dev": []}
     locked_candidates = project.get_locked_repository().candidates
     assert locked_candidates["demo"].prepare(project.environment).revision == "1234567890abcdef"
     assert working_set["demo"].link_file

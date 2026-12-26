@@ -839,10 +839,8 @@ class Project:
                     dev_dependencies.append(dep)
                 else:
                     dependency_groups.append(dep)
-            if dependency_groups:
+            if dependency_groups or not dev_dependencies or group in self.pyproject.dependency_groups:
                 self.pyproject.dependency_groups[group] = dependency_groups
-            else:
-                self.pyproject.dependency_groups.pop(group, None)
             if dev_dependencies:
                 settings.setdefault("dev-dependencies", {})[group] = dev_dependencies
             else:
@@ -863,11 +861,7 @@ class Project:
         deps_setter = [
             (
                 metadata.get("optional-dependencies", {}),
-                lambda x: (
-                    metadata.setdefault("optional-dependencies", {}).__setitem__(group, x)
-                    if x
-                    else metadata.setdefault("optional-dependencies", {}).pop(group, None)
-                ),
+                lambda x: metadata.setdefault("optional-dependencies", {}).__setitem__(group, x),
             ),
             (dev_dependencies, update_dev_dependencies),
         ]
@@ -878,8 +872,9 @@ class Project:
                 return make_array(deps[group], True), setter
             if normalized_group in normalized_groups:
                 raise PdmUsageError(f"Group {group} already exists in another non-normalized form")
-        # If not found, return an empty list and a setter to add the group
-        return tomlkit.array().multiline(True), deps_setter[int(dev)][1]
+        # If not found, return an empty list and a setter to add the group unless it is still empty
+        add_group = deps_setter[int(dev)][1]
+        return tomlkit.array().multiline(True), lambda x: add_group(x) if x else None
 
     def add_dependencies(
         self,
