@@ -353,17 +353,18 @@ class Listable:
         # If the License metadata field is empty or UNKNOWN then try to
         # find the license in the Trove classifiers.  There may be more than one
         # so generate a pipe separated list (to avoid complexity with CSV export).
-        self.licenses = dist.metadata.get("License-Expression") or dist.metadata.get("License")
+        expression = dist.metadata.get("License-Expression")
+        self.licenses = expression or dist.metadata.get("License")
         self.licenses = None if self.licenses == "UNKNOWN" else self.licenses
 
-        # Sometimes package metadata contains the full license text.
+        # Only the legacy License field can contain the full license text.
         # e.g. license = { file="LICENSE" } in pyproject.toml
         # To identify this, check for newlines or very long strings.
         # 50 chars is picked because the longest OSI license (WTFPL) full name is 43 characters.
         is_full_text = (self.licenses and "\n" in self.licenses) or len(self.licenses or "") > 50
 
         # If that is the case, look at the classifiers instead.
-        if not self.licenses or is_full_text:
+        if not self.licenses or (not expression and is_full_text):
             classifier_licenses = [v for v in dist.metadata.get_all("Classifier", []) if v.startswith("License")]
             alternatives = [parts.split("::") for parts in classifier_licenses]
             alternatives = [part[-1].strip() for part in alternatives if part]
