@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import copy
 import dataclasses
+import operator
 import os
 from collections import defaultdict
-from collections.abc import Callable
-from functools import cached_property
+from collections.abc import Callable, Collection
+from functools import cached_property, reduce
 from typing import TYPE_CHECKING
 
 from packaging.specifiers import InvalidSpecifier
@@ -14,6 +16,7 @@ from resolvelib.resolvers import Criterion
 
 from pdm.exceptions import CandidateNotFound, InvalidPyVersion, RequirementError
 from pdm.models.candidates import Candidate
+from pdm.models.markers import Marker, get_marker
 from pdm.models.repositories import LockedRepository
 from pdm.models.requirements import FileRequirement, Requirement, VcsRequirement, parse_requirement, strip_extras
 from pdm.models.specifiers import PySpecSet
@@ -216,6 +219,49 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
             req = dataclasses.replace(candidate.req, extras=extras)
             yield Candidate(req, name=candidate.name, version=candidate.version)
 
+    @staticmethod
+    def _cover_python_ranges(requirement: Requirement, requirements: Collection[Requirement]) -> Requirement:
+        """Return the requirement with a Python range that covers all the given requirements.
+
+        The same package can be required more than once with different markers. The candidate must
+        work, and have its dependencies collected, for all of the environments involved. These are
+        kept in `combined_from`, because the Python range alone doesn't tell the platforms.
+        """
+        requires_python = reduce(operator.or_, (r.requires_python for r in requirements))
+        if requires_python == requirement.requires_python and not any(
+            r.marker or r.combined_from for r in requirements
+        ):
+            return requirement
+        requirement = copy.copy(requirement)
+        requirement.requires_python = requires_python
+        alternatives = (alt for r in requirements for alt in r.combined_from or (r,))
+        requirement.combined_from = tuple({(alt, alt.requires_python): alt for alt in alternatives}.values())
+        return requirement
+
+    @staticmethod
+    def _is_range_covered(requirement: Requirement, by: Requirement) -> bool:
+        """Whether the dependencies collected for the second requirement are enough for the first one"""
+        if not requirement.requires_python.is_subset(by.requires_python):
+            return False
+        if not by.combined_from:
+            # No dependency has been skipped because of its platform, see `get_dependencies()`.
+            return True
+        collected = {(r, r.requires_python) for r in by.combined_from}
+        if all((r, r.requires_python) in collected for r in requirement.combined_from or (requirement,)):
+            return True
+
+        def get_environments(req: Requirement) -> Marker:
+            # The Python range can be narrower than the marker, because it is limited by the parent's
+            markers = (
+                get_marker(r.requires_python.as_marker_string()) & (r.marker or get_marker(""))
+                for r in req.combined_from or (req,)
+                if not r.requires_python.is_empty()
+            )
+            return reduce(operator.or_, markers)
+
+        environments = get_environments(requirement)
+        return environments & get_environments(by) == environments
+
     def _find_candidates(self, requirement: Requirement) -> Iterable[Candidate]:
         if not requirement.is_named and not isinstance(self.repository, LockedRepository):
             can = Candidate(requirement)
@@ -295,7 +341,7 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
             reqs = list(requirements[identifier])
             if not reqs:
                 return iter(())
-            original_req = min(reqs, key=self.requirement_preference)
+            original_req = self._cover_python_ranges(min(reqs, key=self.requirement_preference), reqs)
             bare_name, extras = strip_extras(identifier)
             if extras and bare_name in requirements:
                 # We should consider the requirements for both foo and foo[extra]
@@ -307,7 +353,7 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                     for can in workspace_candidates
                     if can not in incompat and all(self.is_satisfied_by(r, can) for r in reqs)
                 )
-            candidates = self._find_candidates(reqs[0])
+            candidates = self._find_candidates(self._cover_python_ranges(reqs[0], reqs))
             return (
                 # In some cases we will use candidates from the bare requirement,
                 # this will miss the extra dependencies if any. So we associate the original
@@ -332,6 +378,14 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
             return is_python_satisfied_by(requirement, candidate)
         elif (name := candidate.identify()) in self.overrides or strip_extras(name)[0] in self.overrides:
             return True
+        python_range = requirement.requires_python
+        if (
+            requirement.identify() == name
+            and not python_range.is_empty()
+            and not self._is_range_covered(requirement, candidate.req)
+        ):
+            # The dependencies of the candidate were collected for a narrower Python range
+            return False
         if not requirement.is_named:
             if candidate.req.is_named:
                 return False
@@ -374,12 +428,16 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                 extras=None,
                 marker=None,
             )
+            # The marker is dropped, but the environments are still the same.
+            self_req.combined_from = candidate.req.combined_from
             if self_req not in deps:
                 deps.insert(0, self_req)
         self.fetched_dependencies[candidate.dep_key] = deps[:]
         # Filter out incompatible dependencies(e.g. functools32) early so that
         # we don't get errors when building wheels.
         valid_deps: list[Requirement] = []
+        # A bare package that stands for certain environments has fewer dependencies as well
+        has_narrowed_deps = bool(candidate.req.extras)
         for dep in deps:
             if dep.marker:
                 # Extra conditions belong to this parent entry, not the resolved child.
@@ -388,10 +446,24 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                 if marker.is_empty():
                     continue
                 dep = dataclasses.replace(dep, marker=None if marker.is_any() else marker)
+            python_range = candidate.req.requires_python
+            if candidate.req.combined_from:
+                # Only consider the Python versions for which the markers can match at the same time.
+                ranges = [
+                    req.requires_python
+                    for req in candidate.req.combined_from
+                    if not (dep.marker and req.marker and (dep.marker & req.marker).is_empty())
+                ]
+                if not ranges:
+                    has_narrowed_deps = True
+                    continue
+                python_range = reduce(operator.or_, ranges)
+                if python_range != candidate.req.requires_python:
+                    has_narrowed_deps = True
             if (
                 dep.requires_python
                 & requires_python
-                & candidate.req.requires_python
+                & python_range
                 & PySpecSet(self.repository.env_spec.requires_python)
             ).is_empty():
                 continue
@@ -399,8 +471,11 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                 continue
             if dep.identify() in self.excludes:
                 continue
-            dep.requires_python &= candidate.req.requires_python
+            dep.requires_python &= python_range
             valid_deps.append(dep)
+        if not has_narrowed_deps:
+            # The dependencies are the same for all platforms, no need to pin the package again
+            candidate.req.combined_from = ()
         # A candidate contributes to the Python requirements only when:
         # It isn't an optional dependency, or the requires-python doesn't cover
         # the req's requires-python.
@@ -460,8 +535,10 @@ class ReusePinProvider(BaseProvider):
                 return
             requested_req = next(filter(lambda r: r.is_named, requirements[identifier]), None)
             for pin in self.iter_reuse_candidates(identifier, requested_req):
-                if identifier not in self.overrides and pin.req.is_named:
-                    pin = pin.copy_with(min(requirements[identifier], key=self.requirement_preference))
+                if identifier not in self.overrides:
+                    reqs = list(requirements[identifier])
+                    pin_req = min(reqs, key=self.requirement_preference) if pin.req.is_named else pin.req
+                    pin = pin.copy_with(self._cover_python_ranges(pin_req, reqs))
                 incompat = list(incompatibilities[identifier])
                 pin._preferred = True  # type: ignore[attr-defined]
                 if pin not in incompat and all(self.is_satisfied_by(r, pin) for r in requirements[identifier]):
