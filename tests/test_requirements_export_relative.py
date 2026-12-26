@@ -1,5 +1,5 @@
-from argparse import Namespace
 import shlex
+from argparse import Namespace
 
 from pdm.formats import requirements
 from pdm.models.requirements import parse_requirement
