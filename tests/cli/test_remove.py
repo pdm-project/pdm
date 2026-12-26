@@ -275,3 +275,16 @@ def test_remove_package_from_non_normalized_group(project, working_set, dev_opti
     assert "pytz" not in working_set
     assert "requests" in working_set
     assert "my-group" in project.lockfile.groups
+
+
+def test_remove_keeps_other_unnamed_vcs_dependencies(project, pdm, mocker):
+    first = "git+https://github.com/org/repo-a.git"
+    second = "git+https://github.com/org/repo-b.git"
+    project.pyproject.metadata["dependencies"] = [first, second]
+    project.pyproject.write()
+    mocker.patch.object(actions, "do_lock")
+
+    pdm(["remove", "--no-sync", first], obj=project, strict=True)
+
+    project.pyproject.reload()
+    assert project.pyproject.metadata["dependencies"] == [second]
