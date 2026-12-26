@@ -73,6 +73,7 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
         self.locked_repository = locked_repository
         self._conflict_counts: defaultdict[str, int] = defaultdict(int)
         self._conflict_promoted: set[str] = set()
+        self._found_candidates: dict[tuple[int, PySpecSet], tuple[Requirement, Sequence[Candidate]]] = {}
 
     def requirement_preference(self, requirement: Requirement) -> Comparable:
         """Return the preference of a requirement to find candidates.
@@ -217,6 +218,24 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
             yield Candidate(req, name=candidate.name, version=candidate.version)
 
     def _find_candidates(self, requirement: Requirement) -> Iterable[Candidate]:
+        """Find the candidates of the requirement, and remember them for the next time.
+
+        When the resolver is backtracking, it adds the requirements of thousands of versions
+        that conflict with the same requirement, and looks for the candidates of it every time.
+        """
+        from unearth.utils import LazySequence
+
+        # The hash of a requirement doesn't include the specifier, so remember the object itself.
+        # It is stored along with the candidates to make sure the id is not taken by another one.
+        cache_key = (id(requirement), requirement.requires_python)
+        if cache_key in self._found_candidates:
+            return self._found_candidates[cache_key][1]
+        candidates = LazySequence(self._iter_candidates(requirement))
+        if candidates:
+            self._found_candidates[cache_key] = (requirement, candidates)
+        return candidates
+
+    def _iter_candidates(self, requirement: Requirement) -> Iterable[Candidate]:
         if not requirement.is_named and not isinstance(self.repository, LockedRepository):
             can = Candidate(requirement)
             if not can.name:
@@ -291,7 +310,7 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                 name, extras = strip_extras(identifier)
                 if name in self.overrides:
                     req = dataclasses.replace(self.overrides[name], extras=extras)
-                    return iter(self._find_candidates(req))
+                    return iter(self._iter_candidates(req))
             reqs = list(requirements[identifier])
             if not reqs:
                 return iter(())
