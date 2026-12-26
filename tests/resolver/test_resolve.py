@@ -463,8 +463,8 @@ def test_resolve_record_markers(resolve, repository, project):
     assert "d" not in result
     assert (
         str(result["e"].req.marker)
-        == '(os_name == "posix" or os_name == "nt") and (os_name == "posix" or python_version < "3.8") and '
-        '(python_version >= "3.7" or os_name == "nt")'
+        == '(python_version < "3.8" or os_name == "posix") and (os_name == "nt" or os_name == "posix") and '
+        '(os_name == "nt" or python_version >= "3.7")'
     )
     assert (
         str(result["f"].req.marker)
@@ -547,6 +547,34 @@ def test_same_package_with_different_platform_and_python_markers(resolve, reposi
     repository.add_dependencies("bar", "1.0", ["foo"])
     result = resolve([*requirements[:2], "bar"], ">=3.8", inherit_metadata=True)
     assert result["backport"].version == "1.0"
+
+
+@pytest.mark.parametrize("extras", [("[x]", "[x]"), ("[x]", "[y]"), ("[x]", ""), ("", "[y]")])
+def test_extras_with_different_platform_and_python_markers(resolve, repository, extras):
+    repository.add_candidate("foo", "1.0", ">=3.8")
+    repository.add_dependencies(
+        "foo",
+        "1.0",
+        ["backport<2; sys_platform == 'linux' and python_version < '3.10'", "x; extra == 'x'", "y; extra == 'y'"],
+    )
+    for name, version in [("backport", "1.0"), ("backport", "2.0"), ("x", "1.0"), ("y", "1.0"), ("bar", "1.0")]:
+        repository.add_candidate(name, version)
+    requirements = [
+        f"foo{extras[0]}; sys_platform == 'linux' and python_version >= '3.10'",
+        f"foo{extras[1]}; sys_platform == 'win32' and python_version < '3.10'",
+    ]
+
+    # The dependency on backport<2 is never needed
+    result = resolve([*requirements, "backport>=2"], ">=3.8", inherit_metadata=True)
+    assert result["backport"].version == "2.0"
+    assert result["foo"].version == "1.0"
+
+    # It is needed as soon as another package requires foo on Linux with an older Python version
+    repository.add_dependencies("bar", "1.0", ["foo[x]; sys_platform == 'linux'"])
+    result = resolve([*requirements, "bar"], ">=3.8", inherit_metadata=True)
+    assert result["backport"].version == "1.0"
+    env = {"sys_platform": "linux", "python_version": "3.9", "python_full_version": "3.9.0"}
+    assert result["backport"].req.marker.evaluate(env)
 
 
 @pytest.mark.parametrize(

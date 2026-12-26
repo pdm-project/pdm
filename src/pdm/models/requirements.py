@@ -87,7 +87,8 @@ class Requirement:
 
     def __post_init__(self) -> None:
         self.requires_python = self.marker.split_pyspec()[1] if self.marker else PySpecSet()
-        # The requirements of the same package that the Python range is combined from, if any
+        # The requirements that this one stands for during the resolution. Together they tell
+        # for which platforms and Python versions the package is needed.
         self.combined_from: tuple[Requirement, ...] = ()
 
     @property

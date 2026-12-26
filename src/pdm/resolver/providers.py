@@ -223,15 +223,19 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
     def _cover_python_ranges(requirement: Requirement, requirements: Collection[Requirement]) -> Requirement:
         """Return the requirement with a Python range that covers all the given requirements.
 
-        The same package can be required more than once with different Python markers. The candidate
-        must work, and have its dependencies collected, for all of the Python versions involved.
+        The same package can be required more than once with different markers. The candidate must
+        work, and have its dependencies collected, for all of the environments involved. These are
+        kept in `combined_from`, because the Python range alone doesn't tell the platforms.
         """
         requires_python = reduce(operator.or_, (r.requires_python for r in requirements))
-        if requires_python == requirement.requires_python:
+        if requires_python == requirement.requires_python and not any(
+            r.marker or r.combined_from for r in requirements
+        ):
             return requirement
         requirement = copy.copy(requirement)
         requirement.requires_python = requires_python
-        requirement.combined_from = tuple(requirements)
+        alternatives = (alt for r in requirements for alt in r.combined_from or (r,))
+        requirement.combined_from = tuple({(alt, alt.requires_python): alt for alt in alternatives}.values())
         return requirement
 
     @staticmethod
@@ -240,21 +244,23 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
         if not requirement.requires_python.is_subset(by.requires_python):
             return False
         if not by.combined_from:
-            # Dependencies are only skipped because of the platform if the Python range is combined,
-            # see `get_dependencies()`. Otherwise they have been collected for all platforms.
+            # No dependency has been skipped because of its platform, see `get_dependencies()`.
             return True
-        if any(r == requirement and r.requires_python == requirement.requires_python for r in by.combined_from):
+        collected = {(r, r.requires_python) for r in by.combined_from}
+        if all((r, r.requires_python) in collected for r in requirement.combined_from or (requirement,)):
             return True
 
         def get_environments(req: Requirement) -> Marker:
             # The Python range can be narrower than the marker, because it is limited by the parent's
-            python_marker = get_marker(req.requires_python.as_marker_string())
-            return python_marker & req.marker if req.marker else python_marker
+            markers = (
+                get_marker(r.requires_python.as_marker_string()) & (r.marker or get_marker(""))
+                for r in req.combined_from or (req,)
+                if not r.requires_python.is_empty()
+            )
+            return reduce(operator.or_, markers)
 
-        combined_from = (r for r in by.combined_from if not r.requires_python.is_empty())
-        covered = reduce(operator.or_, map(get_environments, combined_from))
         environments = get_environments(requirement)
-        return environments & covered == environments
+        return environments & get_environments(by) == environments
 
     def _find_candidates(self, requirement: Requirement) -> Iterable[Candidate]:
         if not requirement.is_named and not isinstance(self.repository, LockedRepository):
@@ -422,6 +428,8 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                 extras=None,
                 marker=None,
             )
+            # The marker is dropped, but the environments are still the same.
+            self_req.combined_from = candidate.req.combined_from
             if self_req not in deps:
                 deps.insert(0, self_req)
         self.fetched_dependencies[candidate.dep_key] = deps[:]
