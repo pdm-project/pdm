@@ -829,6 +829,15 @@ class Project:
         # If not found, return an empty list and a setter to add the group
         return tomlkit.array().multiline(True), deps_setter[int(dev)][1]
 
+    def group_spellings(self, group: str) -> set[str]:
+        """The names used in the pyproject.toml for the given group, which are the same when normalized"""
+        tables = (
+            self.pyproject.settings.get("dev-dependencies", {}),
+            self.pyproject.dependency_groups,
+            self.pyproject.metadata.get("optional-dependencies", {}),
+        )
+        return {name for table in tables for name in table if normalize_name(name) == normalize_name(group)}
+
     def add_dependencies(
         self,
         requirements: Iterable[str | Requirement],
@@ -844,7 +853,10 @@ class Project:
             )
             requirements = requirements.values()
         self.pyproject.open_for_write()
-        deps, setter = self.use_pyproject_dependencies(to_group, dev)
+        spellings = self.group_spellings(to_group)
+        # Add to the existing group if its name is only spelled differently
+        name = next(iter(spellings)) if len(spellings) == 1 and to_group != "default" else to_group
+        deps, setter = self.use_pyproject_dependencies(name, dev)
         updated_indices: set[int] = set()
 
         with cd(self.root):

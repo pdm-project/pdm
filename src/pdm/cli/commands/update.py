@@ -199,23 +199,12 @@ class Command(BaseCommand):
             save_version_specifiers(chain.from_iterable(updated_deps.values()), resolved, save)
         if not dry_run:
             if unconstrained:
-                # Groups are tracked by their normalized names, save them under the names used in pyproject.toml
-                pyproject = project.pyproject
-                group_names: dict[str, set[str]] = {}
-                for table in (
-                    pyproject.settings.get("dev-dependencies", {}),
-                    pyproject.dependency_groups,
-                    pyproject.metadata.get("optional-dependencies", {}),
-                ):
-                    for name in table:
-                        group_names.setdefault(normalize_name(name), set()).add(name)
                 for group in updated_deps:
-                    if len(names := group_names.get(group, set())) > 1:
+                    if len(names := project.group_spellings(group)) > 1:
                         # Saving to one of them would leave the old specifiers in the other
                         raise PdmUsageError(f"Group {group} is spelled differently in pyproject.toml: {sorted(names)}")
                 for group, deps in updated_deps.items():
-                    (name,) = group_names.get(group, {group})
-                    project.add_dependencies(deps, name, selection.dev or False)
+                    project.add_dependencies(deps, group, selection.dev or False)
             project.write_lockfile(show_message=False)
         hooks.try_emit("post_lock", resolution=resolved, dry_run=dry_run)
         if sync or dry_run:
