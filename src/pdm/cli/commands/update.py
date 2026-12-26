@@ -199,6 +199,10 @@ class Command(BaseCommand):
             save_version_specifiers(chain.from_iterable(updated_deps.values()), resolved, save)
         if not dry_run:
             if unconstrained:
+                for group in updated_deps:
+                    if len(names := project.group_spellings(group)) > 1:
+                        # Saving to one of them would leave the old specifiers in the other
+                        raise PdmUsageError(f"Group {group} is spelled differently in pyproject.toml: {sorted(names)}")
                 for group, deps in updated_deps.items():
                     project.add_dependencies(deps, group, selection.dev or False)
             project.write_lockfile(show_message=False)

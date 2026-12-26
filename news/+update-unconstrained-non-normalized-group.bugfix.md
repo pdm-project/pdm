@@ -1,0 +1,1 @@
+Fix `pdm update --unconstrained` and `pdm add` failing with "Group ... already exists in another non-normalized form" when a dependency group is named differently in `pyproject.toml`, such as `Dev_Tools` for `dev-tools`.

@@ -383,3 +383,36 @@ def test_update_dependency_group_with_include(project, pdm):
 def test_update_with_package_and_non_normalized_group(project, pdm, group):
     pdm(["add", "-G", group, "requests"], obj=project, strict=True)
     pdm(["update", "requests", "-G", group], obj=project, strict=True)
+
+
+@pytest.mark.usefixtures("working_set")
+@pytest.mark.parametrize("args", [[], ["-G", "Dev_Tools"], ["-G", "Dev_Tools", "pytz"]])
+def test_update_unconstrained_non_normalized_group(project, pdm, repository, args):
+    project.project_config["strategy.save"] = "compatible"
+    pdm(["add", "-dG", "Dev_Tools", "pytz"], obj=project, strict=True)
+    assert project.pyproject.dependency_groups["Dev_Tools"] == ["pytz~=2019.3"]
+    repository.add_candidate("pytz", "2020.2")
+
+    pdm(["update", "--unconstrained", *args], obj=project, strict=True)
+
+    assert project.get_locked_repository().candidates["pytz"].version == "2020.2"
+    assert project.pyproject.dependency_groups["Dev_Tools"] == ["pytz~=2020.2"]
+
+
+@pytest.mark.usefixtures("working_set")
+def test_update_unconstrained_rejects_mixed_group_spellings(project, pdm, repository):
+    project.pyproject.open_for_write()
+    project.pyproject.dependency_groups["Dev_Tools"] = ["requests"]
+    project.pyproject.settings["dev-dependencies"] = {"dev-tools": ["pytz~=2019.3"]}
+    project.pyproject.write()
+    pdm(["lock"], obj=project, strict=True)
+    repository.add_candidate("pytz", "2020.2")
+    files = [project.pyproject._path, project.lockfile._path]
+    before = [f.read_text() for f in files]
+
+    result = pdm(["update", "--unconstrained", "-G", "Dev_Tools", "pytz"], obj=project)
+
+    assert result.exit_code != 0
+    assert "Group dev-tools is spelled differently in pyproject.toml: ['Dev_Tools', 'dev-tools']" in result.stderr
+    assert [f.read_text() for f in files] == before
+    pdm(["lock"], obj=project, strict=True)
