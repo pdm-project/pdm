@@ -12,9 +12,13 @@ from pdm.models.requirements import Requirement, filter_requirements_with_extras
 from pdm.utils import url_without_fragments
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Sequence
 
-    from pdm._types import SearchResults
+    from unearth import Package
+
+    from pdm._types import RepositoryConfig, SearchResults
+    from pdm.environments import BaseEnvironment
+    from pdm.models.markers import EnvSpec
 
 
 def _normalize_source_url(url: str) -> str:
@@ -31,6 +35,16 @@ class PyPIRepository(BaseRepository):
     """Get package and metadata from PyPI source."""
 
     SEARCH_API_URL = "https://pyoven.org/api/search"
+
+    def __init__(
+        self,
+        sources: list[RepositoryConfig],
+        environment: BaseEnvironment,
+        *,
+        env_spec: EnvSpec | None = None,
+    ) -> None:
+        super().__init__(sources, environment, env_spec=env_spec)
+        self._found_packages: dict[tuple[str, bool, bool], Sequence[Package]] = {}
 
     def _get_json_api_prefixes(self, candidate: Candidate) -> list[str]:
         sources = self.get_filtered_sources(candidate.req)
@@ -90,19 +104,24 @@ class PyPIRepository(BaseRepository):
     def _find_candidates(self, requirement: Requirement, minimal_version: bool) -> Iterable[Candidate]:
         from unearth.utils import LazySequence
 
-        sources = self.get_filtered_sources(requirement)
         req_name = cast(str, requirement.project_name)
-        with self.environment.get_finder(sources, env_spec=self.env_spec, minimal_version=minimal_version) as finder:
-            cans = LazySequence(
-                Candidate.from_installation_candidate(c, requirement)
-                for c in finder.find_all_packages(req_name, allow_yanked=requirement.is_pinned)
-            )
-        if not cans:
-            raise CandidateNotFound(
-                f"Unable to find candidates for {req_name}. There may "
-                "exist some issues with the package name or network condition."
-            )
-        return cans
+        # The resolver looks up the same package again whenever it tries another version of
+        # its parents. Parsing the index page is expensive, so only do it once.
+        cache_key = (req_name, requirement.is_pinned, minimal_version)
+        packages = self._found_packages.get(cache_key)
+        if packages is None:
+            sources = self.get_filtered_sources(requirement)
+            with self.environment.get_finder(
+                sources, env_spec=self.env_spec, minimal_version=minimal_version
+            ) as finder:
+                packages = finder.find_all_packages(req_name, allow_yanked=requirement.is_pinned)
+            if not packages:
+                raise CandidateNotFound(
+                    f"Unable to find candidates for {req_name}. There may "
+                    "exist some issues with the package name or network condition."
+                )
+            self._found_packages[cache_key] = packages
+        return LazySequence(Candidate.from_installation_candidate(p, requirement) for p in packages)
 
     def search(self, query: str) -> SearchResults:
         resp = self.environment.session.get(self.SEARCH_API_URL, params={"q": query})

@@ -112,6 +112,12 @@ class PySpecSet(SpecifierSet):
         """Return True if the specifierset accepts all versions."""
         return self._logic.is_any()
 
+    def contains(self, item: Any, prereleases: bool | None = None, installed: bool | None = None) -> bool:
+        if not super().contains(item, prereleases, installed):
+            return False
+        # The `!=` specifiers only exclude the released Python versions in a gap
+        return not isinstance(self._logic, UnionSpecifier) or self._logic.contains(item, True)
+
     @classmethod
     def _normalize(cls, spec: VersionSpecifier) -> str:
         if spec.is_empty():
@@ -129,13 +135,20 @@ class PySpecSet(SpecifierSet):
         parts = [] if whole_range.is_any() else [str(whole_range)]
         for left, right in zip(ranges, next_ranges, strict=False):
             assert left.max is not None and right.min is not None
-            start = Version(left.max.release).complete()
-            end = Version(right.min.release).complete()
+            # `!=3.9.7.*` has a bound of 3.9.7.0, but Python versions have only three parts
+            start = Version(left.max.release[:3]).complete()
+            end = Version(right.min.release[:3]).complete()
             if left.include_max:
                 start = start.bump()
             if not right.include_min:
                 end = end.bump()
-            parts.extend(f"!={v}" for v in cls._populate_version_range(start, end))
+            excluded = [str(v) for v in cls._populate_version_range(start, end)]
+            # Keep the wildcards, since they exclude the pre-releases as well
+            if excluded and len(left.max.release) > 3 and not left.include_max and excluded[0] == str(start):
+                excluded[0] += ".*"
+            if excluded and len(right.min.release) > 3 and right.include_min and excluded[-1].count(".") == 2:
+                excluded[-1] = excluded[-1].removesuffix(".*") + ".*"
+            parts.extend(f"!={v}" for v in excluded)
         return ",".join(parts)
 
     def __repr__(self) -> str:
@@ -163,6 +176,15 @@ class PySpecSet(SpecifierSet):
         if lower >= upper:
             return  # inverted/empty range = universal set, nothing to exclude
         assert lower < upper
+
+        def next_minor(version: Version) -> Version:
+            """Return X.Y+1.0, or X+1.0.0 if the range goes beyond the major version
+            and X.Y is already the last released minor version of it.
+            """
+            major, minor = version[:1], cast(int, version[1])
+            is_last = minor >= cls.PY_MAX_MINOR_VERSION.get(major, 0)
+            return version.bump(0) if is_last and version.bump(0) <= upper else version.bump(1)
+
         prev = lower
         while prev < upper:
             if prev[-2:] == Version((0, 0)):  # X.0.0
@@ -175,9 +197,7 @@ class PySpecSet(SpecifierSet):
                 cur = prev.bump(1)  # X.Y+1.0
                 if cur <= upper:  # It is still within the range
                     yield prev[:2].complete("*")  # Exclude X.Y.*
-                    prev = (
-                        prev.bump(0) if cur.is_py2 and cast(int, cur[1]) > cls.PY_MAX_MINOR_VERSION[cur[:1]] else cur
-                    )  # If prev is 2.7, next is 3.0, otherwise next is X.Y+1.0
+                    prev = next_minor(prev)
                     continue
                 while prev < upper:
                     # Iterate each version from X.Y.0(prev) to X.Y.Z(upper)
@@ -190,7 +210,7 @@ class PySpecSet(SpecifierSet):
                 current_max = cls.PY_MAX_MINOR_VERSION[prev[:2]]
                 for z in range(cast(int, prev[2]), current_max + 1):
                     yield prev[:2].complete(z)
-                prev = prev.bump(0) if cur.is_py2 and cast(int, cur[1]) > cls.PY_MAX_MINOR_VERSION[cur[:1]] else cur
+                prev = next_minor(prev)
             else:  # Produce each version from X.Y.Z to X.Y.W
                 while prev < upper:
                     yield prev

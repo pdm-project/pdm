@@ -12,7 +12,7 @@ from pdm.models.requirements import FileRequirement, Requirement, strip_extras
 from pdm.models.specifiers import PySpecSet
 from pdm.project.lockfile import FLAG_DIRECT_MINIMAL_VERSIONS, FLAG_INHERIT_METADATA
 from pdm.resolver.base import Resolution, Resolver
-from pdm.resolver.graph import merge_markers, populate_groups, remove_unreachable
+from pdm.resolver.graph import find_components, merge_markers, populate_groups, remove_unreachable
 from pdm.resolver.python import PythonRequirement
 from pdm.resolver.reporters import LockReporter, RichLockReporter
 from pdm.utils import normalize_name
@@ -100,8 +100,9 @@ class RLResolver(Resolver):
                 result.criteria[new_key] = result.criteria.pop(key)  # type: ignore[attr-defined]
 
         if FLAG_INHERIT_METADATA in self.strategies:
-            all_markers = merge_markers(result)
-            populate_groups(result)
+            components = find_components(result)
+            all_markers = merge_markers(result, components)
+            populate_groups(result, components)
         else:
             all_markers = {}
 

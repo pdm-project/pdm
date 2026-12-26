@@ -1,6 +1,7 @@
 import pytest
 
 from pdm.exceptions import InvalidPyVersion
+from pdm.models.markers import get_marker
 from pdm.models.specifiers import PySpecSet, _convert_spec, _fix_py4k, get_specifier
 from pdm.models.versions import Version
 
@@ -181,3 +182,46 @@ def test_convert_union_specifier_and_fix_py4k():
     assert " or " in _convert_spec(union)
     assert _fix_py4k(PySpecSet("<4.0")._logic).is_any()
     assert _fix_py4k(PySpecSet(">=3.9,<3.10")._logic) == PySpecSet(">=3.9,<3.10")._logic
+
+
+@pytest.mark.parametrize(
+    "left,right,included,excluded",
+    [
+        ("<3.9", ">=4.0", ["3.8.10", "4.0.0"], ["3.9.0", "3.15.1"]),
+        ("<3.9.7", ">=4.0", ["3.9.6", "4.0.0"], ["3.9.7", "3.10.0"]),
+        ("<4.1", ">=5.0", ["4.0.3", "5.0.0"], ["4.1.0"]),
+    ],
+)
+def test_pyspec_union_with_gap_across_major_versions(left, right, included, excluded):
+    result = PySpecSet(left) | PySpecSet(right)
+    assert all(result.contains(v) for v in included)
+    assert not any(result.contains(v) for v in excluded)
+
+
+@pytest.mark.parametrize(
+    "excluded,expected",
+    [
+        ("!=3.9.7.*", "!=3.9.7.*,>=3.9"),
+        ("!=3.9.7.*,!=3.9.8.*", "!=3.9.7.*,!=3.9.8.*,>=3.9"),
+        ("!=3.9.7.*,!=3.9.8", "!=3.9.7.*,!=3.9.8,>=3.9"),
+        ("!=3.9.7.*,!=3.10.*", "!=3.10.*,!=3.9.7.*,>=3.9"),
+    ],
+)
+def test_pyspec_and_op_with_patch_wildcard_exclusion(excluded, expected):
+    result = PySpecSet(excluded) & PySpecSet(">=3.9")
+    assert str(result) == expected
+    assert PySpecSet(str(result)) == result
+    assert not result.contains("3.9.7rc1")
+
+
+@pytest.mark.parametrize("right", ["3.14", "4.0"])
+def test_pyspec_union_with_gap_without_released_versions(right):
+    minor = 13 if right == "3.14" else PySpecSet.PY_MAX_MINOR_VERSION[Version("3")]
+    last_patch = PySpecSet.PY_MAX_MINOR_VERSION[Version(f"3.{minor}")]
+    marker = get_marker(f"python_full_version <= '3.{minor}.{last_patch}' or python_version >= '{right}'")
+    _, result = marker.split_pyspec()
+    assert not result.is_any()
+    assert result.contains(f"3.{minor}.{last_patch}")
+    assert result.contains(f"{right}.0")
+    assert not result.contains(f"3.{minor}.{last_patch + 1}")
+    assert get_marker(result.as_marker_string()) == marker

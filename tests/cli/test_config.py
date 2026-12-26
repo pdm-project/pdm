@@ -317,3 +317,20 @@ def test_project_config_ignores_global_only_items(project, monkeypatch):
 def test_project_config_rejects_named_index_tls_settings(project, key):
     with pytest.raises(ValueError, match="not allowed"):
         project.project_config[f"pypi.private.{key}"] = "local.pem"
+
+
+def test_config_del_validates_arguments(project, pdm):
+    result = pdm(["config", "--delete"], obj=project)
+    assert result.exit_code != 0
+    assert "Must specify a key" in result.stderr
+
+    result = pdm(["config", "--delete", "python.use_pyenv", "false"], obj=project)
+    assert result.exit_code != 0
+    assert "Cannot specify a value" in result.stderr
+
+
+def test_config_list_ignores_bare_repository_key(project, pdm):
+    project.project_config._file_data["repository"] = "invalid"
+    result = pdm(["config"], obj=project)
+    assert result.exit_code == 0
+    assert "repository = invalid" not in result.stdout

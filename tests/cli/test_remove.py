@@ -33,7 +33,7 @@ def test_remove_editable_packages_while_keeping_normal(project, pdm):
     pdm(["remove", "-d", "demo"], obj=project, strict=True)
     default_group = project.pyproject.metadata["dependencies"]
     dev_group = project.pyproject.dev_dependencies.get("dev")
-    assert not dev_group
+    assert dev_group == []
     assert len(default_group) == 1
     assert not project.get_locked_repository().candidates["demo"].req.editable
 
@@ -84,7 +84,7 @@ def test_remove_package_exist_in_multi_groups(project, working_set, pdm):
     pdm(["add", "requests"], obj=project, strict=True)
     pdm(["add", "--dev", "urllib3"], obj=project, strict=True)
     pdm(["remove", "--dev", "urllib3"], obj=project, strict=True)
-    assert "dependency-groups" not in project.pyproject._data
+    assert project.pyproject.dependency_groups == {"dev": []}
     assert "urllib3" in working_set
     assert "requests" in working_set
 
@@ -118,7 +118,7 @@ def test_remove_group_not_in_lockfile(project, pdm, mocker):
     assert project.lockfile.groups == ["default"]
     locker = mocker.patch.object(actions, "do_lock")
     pdm(["remove", "--group", "tz", "pytz"], obj=project, strict=True)
-    assert "optional-dependencies" not in project.pyproject.metadata
+    assert project.pyproject.metadata["optional-dependencies"] == {"tz": []}
     locker.assert_not_called()
 
 
@@ -210,6 +210,60 @@ def test_remove_package_with_group_include(project, pdm):
     assert "django" not in project.pyproject.dependency_groups["serve"]
 
 
+@pytest.mark.usefixtures("working_set")
+def test_remove_last_package_keeps_referred_dev_group(project, pdm):
+    project.pyproject._data["dependency-groups"] = {
+        "my.test": ["requests"],
+        "dev": [{"include-group": "My_Test"}],
+    }
+    project.pyproject.write()
+    pdm(["lock"], obj=project, strict=True)
+    pdm(["remove", "--no-sync", "-dG", "my.test", "requests"], obj=project, strict=True)
+    assert project.pyproject.dependency_groups["my.test"] == []
+    project.lockfile.reload()
+    assert "requests" not in project.get_locked_repository().all_candidates
+
+
+@pytest.mark.usefixtures("working_set", "vcs")
+def test_remove_last_standard_package_keeps_group_with_editable(project, pdm):
+    editable = "-e git+https://github.com/test-root/demo.git#egg=demo"
+    project.pyproject._data["dependency-groups"] = {
+        "test": ["requests"],
+        "dev": [{"include-group": "test"}],
+    }
+    project.pyproject.settings["dev-dependencies"] = {"test": [editable]}
+    project.pyproject.write()
+    pdm(["remove", "--no-sync", "-dG", "test", "requests"], obj=project, strict=True)
+    project.pyproject.reload()
+    assert project.pyproject.dependency_groups["test"] == []
+    assert project.pyproject.settings["dev-dependencies"]["test"] == [editable]
+
+
+@pytest.mark.usefixtures("working_set")
+def test_remove_last_package_keeps_referred_optional_group(project, pdm):
+    project.pyproject.metadata["optional-dependencies"] = {
+        "socks": ["pytz"],
+        "all": ["test-project[socks]"],
+    }
+    project.pyproject.write()
+    pdm(["lock", "-G:all"], obj=project, strict=True)
+    pdm(["remove", "--no-sync", "-G", "socks", "pytz"], obj=project, strict=True)
+    assert project.pyproject.metadata["optional-dependencies"]["socks"] == []
+    project.lockfile.reload()
+    assert "pytz" not in project.get_locked_repository().all_candidates
+
+
+@pytest.mark.usefixtures("repository")
+def test_remove_workspace_member_does_not_create_group(project, core, dev_option, pdm):
+    make_workspace_member(project, core)
+    project.pyproject.settings["workspace"]["members"] = ["packages/foo"]
+    project.pyproject.write()
+    with cd(project.root):
+        pdm(["remove", "--no-sync", *dev_option, "-G", "new", "packages/foo"], obj=project, strict=True)
+    project.pyproject.reload()
+    assert "new" not in project.iter_groups()
+
+
 def test_remove_package_from_non_normalized_group(project, working_set, dev_option, pdm):
     pdm(["add", *dev_option, "-G", "My_Group", "requests", "pytz"], obj=project, strict=True)
     result = pdm(["remove", *dev_option, "-G", "My_Group", "pytz"], obj=project, strict=True)
@@ -221,3 +275,16 @@ def test_remove_package_from_non_normalized_group(project, working_set, dev_opti
     assert "pytz" not in working_set
     assert "requests" in working_set
     assert "my-group" in project.lockfile.groups
+
+
+def test_remove_keeps_other_unnamed_vcs_dependencies(project, pdm, mocker):
+    first = "git+https://github.com/org/repo-a.git"
+    second = "git+https://github.com/org/repo-b.git"
+    project.pyproject.metadata["dependencies"] = [first, second]
+    project.pyproject.write()
+    mocker.patch.object(actions, "do_lock")
+
+    pdm(["remove", "--no-sync", first], obj=project, strict=True)
+
+    project.pyproject.reload()
+    assert project.pyproject.metadata["dependencies"] == [second]

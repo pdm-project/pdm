@@ -214,8 +214,12 @@ class Requirement:
         if not isinstance(line, str):
             return False
         req = parse_line(line)
-        return self.key == req.key or (
-            isinstance(self, FileRequirement) and isinstance(req, FileRequirement) and self.url == req.url
+        return (self.key is not None and self.key == req.key) or (
+            isinstance(self, FileRequirement)
+            and isinstance(req, FileRequirement)
+            and bool(self.url)
+            and self.url == req.url
+            and self.subdirectory == req.subdirectory
         )
 
     @classmethod
