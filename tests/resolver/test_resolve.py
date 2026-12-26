@@ -463,8 +463,8 @@ def test_resolve_record_markers(resolve, repository, project):
     assert "d" not in result
     assert (
         str(result["e"].req.marker)
-        == '(python_version < "3.8" or os_name == "posix") and (os_name == "nt" or os_name == "posix") and '
-        '(os_name == "nt" or python_version >= "3.7")'
+        == '(os_name == "posix" or os_name == "nt") and (os_name == "posix" or python_version < "3.8") and '
+        '(python_version >= "3.7" or os_name == "nt")'
     )
     assert (
         str(result["f"].req.marker)

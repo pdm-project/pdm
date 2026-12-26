@@ -436,6 +436,8 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
         # Filter out incompatible dependencies(e.g. functools32) early so that
         # we don't get errors when building wheels.
         valid_deps: list[Requirement] = []
+        # A bare package that stands for certain environments has fewer dependencies as well
+        has_narrowed_deps = bool(candidate.req.extras)
         for dep in deps:
             if dep.marker:
                 # Extra conditions belong to this parent entry, not the resolved child.
@@ -453,8 +455,11 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                     if not (dep.marker and req.marker and (dep.marker & req.marker).is_empty())
                 ]
                 if not ranges:
+                    has_narrowed_deps = True
                     continue
                 python_range = reduce(operator.or_, ranges)
+                if python_range != candidate.req.requires_python:
+                    has_narrowed_deps = True
             if (
                 dep.requires_python
                 & requires_python
@@ -468,6 +473,9 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                 continue
             dep.requires_python &= python_range
             valid_deps.append(dep)
+        if not has_narrowed_deps:
+            # The dependencies are the same for all platforms, no need to pin the package again
+            candidate.req.combined_from = ()
         # A candidate contributes to the Python requirements only when:
         # It isn't an optional dependency, or the requires-python doesn't cover
         # the req's requires-python.
