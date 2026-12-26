@@ -81,28 +81,23 @@ class Command(BaseCommand):
     def handle(self, project: Project, options: argparse.Namespace) -> None:
         if options.editables and options.no_editable:
             raise PdmUsageError("`--no-editable` cannot be used with `-e/--editable`")
-        try:
-            self.do_add(
-                project,
-                selection=GroupSelection.from_options(project, options),
-                sync=options.sync,
-                no_save=options.no_save,
-                save=options.save_strategy or project.config["strategy.save"],
-                strategy=options.update_strategy or project.config["strategy.update"],
-                editables=options.editables,
-                packages=options.packages,
-                unconstrained=options.unconstrained,
-                no_editable=options.no_editable,
-                no_self=options.no_self,
-                dry_run=options.dry_run,
-                prerelease=options.prerelease,
-                fail_fast=options.fail_fast,
-                hooks=HookManager(project, options.skip),
-            )
-        finally:
-            if options.no_save:
-                project.pyproject.reload()
-                project.lockfile.reload()
+        self.do_add(
+            project,
+            selection=GroupSelection.from_options(project, options),
+            sync=options.sync,
+            no_save=options.no_save,
+            save=options.save_strategy or project.config["strategy.save"],
+            strategy=options.update_strategy or project.config["strategy.update"],
+            editables=options.editables,
+            packages=options.packages,
+            unconstrained=options.unconstrained,
+            no_editable=options.no_editable,
+            no_self=options.no_self,
+            dry_run=options.dry_run,
+            prerelease=options.prerelease,
+            fail_fast=options.fail_fast,
+            hooks=HookManager(project, options.skip),
+        )
 
     @staticmethod
     def do_add(
@@ -174,61 +169,66 @@ class Command(BaseCommand):
             key = r.identify()
             tracked_names.add(key)
             requirements.append(r)
-        if requirements and no_save:
-            project.core.ui.echo(
-                "Installing without saving: " + ", ".join(f"[req]{r.as_line()}[/]" for r in requirements)
-            )
-        elif requirements:
-            project.core.ui.echo(
-                f"Adding {'[bold]global[/] ' if project.is_global else ''}packages to [primary]{group}[/] "
-                f"{'dev-' if selection.dev else ''}dependencies: "
-                + ", ".join(f"[req]{r.as_line()}[/]" for r in requirements)
-            )
-        project.add_dependencies(requirements, group, selection.dev or False, write=False)
-        all_dependencies = project.all_dependencies
-        group_deps = all_dependencies[normalized_group]
-        for req in group_deps:
-            if req.identify() in tracked_names:
-                req.prerelease = prerelease
-        if unconstrained:
-            if not requirements:
-                raise PdmUsageError("--unconstrained requires at least one package")
+        try:
+            if requirements and no_save:
+                project.core.ui.echo(
+                    "Installing without saving: " + ", ".join(f"[req]{r.as_line()}[/]" for r in requirements)
+                )
+            elif requirements:
+                project.core.ui.echo(
+                    f"Adding {'[bold]global[/] ' if project.is_global else ''}packages to [primary]{group}[/] "
+                    f"{'dev-' if selection.dev else ''}dependencies: "
+                    + ", ".join(f"[req]{r.as_line()}[/]" for r in requirements)
+                )
+            project.add_dependencies(requirements, group, selection.dev or False, write=False)
+            all_dependencies = project.all_dependencies
+            group_deps = all_dependencies[normalized_group]
             for req in group_deps:
-                req.specifier = get_specifier("")
+                if req.identify() in tracked_names:
+                    req.prerelease = prerelease
+            if unconstrained:
+                if not requirements:
+                    raise PdmUsageError("--unconstrained requires at least one package")
+                for req in group_deps:
+                    req.specifier = get_specifier("")
 
-        if not sync and not project.enable_write_lockfile:
-            if not dry_run:
-                project.add_dependencies(requirements, group, selection.dev or False)
-            return
+            if not sync and not project.enable_write_lockfile:
+                if not dry_run:
+                    project.add_dependencies(requirements, group, selection.dev or False)
+                return
 
-        reqs = [r for g, deps in all_dependencies.items() for r in deps if lock_groups is None or g in lock_groups]
-        with hooks.skipping("post_lock"):
-            resolved = do_lock(
-                project,
-                strategy,
-                tracked_names,
-                reqs,
-                dry_run=True,
-                hooks=hooks,
-                groups=lock_groups,
-            )
+            reqs = [r for g, deps in all_dependencies.items() for r in deps if lock_groups is None or g in lock_groups]
+            with hooks.skipping("post_lock"):
+                resolved = do_lock(
+                    project,
+                    strategy,
+                    tracked_names,
+                    reqs,
+                    dry_run=True,
+                    hooks=hooks,
+                    groups=lock_groups,
+                )
 
-        if not no_save:
-            # Update dependency specifiers and lockfile hash.
-            deps_to_update = group_deps if unconstrained else requirements
-            save_version_specifiers(deps_to_update, resolved, save)
-            if not dry_run:
-                project.add_dependencies(deps_to_update, group, selection.dev or False)
-                project.write_lockfile(show_message=False)
-        hooks.try_emit("post_lock", resolution=resolved, dry_run=dry_run or no_save)
-        if sync:
-            do_sync(
-                project,
-                selection=GroupSelection(project, groups=[group], default=False),
-                no_editable=no_editable and tracked_names,
-                no_self=no_self or no_save or group != "default",
-                requirements=list(group_deps),
-                dry_run=dry_run,
-                fail_fast=fail_fast,
-                hooks=hooks,
-            )
+            if not no_save:
+                # Update dependency specifiers and lockfile hash.
+                deps_to_update = group_deps if unconstrained else requirements
+                save_version_specifiers(deps_to_update, resolved, save)
+                if not dry_run:
+                    project.add_dependencies(deps_to_update, group, selection.dev or False)
+                    project.write_lockfile(show_message=False)
+            hooks.try_emit("post_lock", resolution=resolved, dry_run=dry_run or no_save)
+            if sync:
+                do_sync(
+                    project,
+                    selection=GroupSelection(project, groups=[group], default=False),
+                    no_editable=no_editable and tracked_names,
+                    no_self=no_self or no_save or group != "default",
+                    requirements=list(group_deps),
+                    dry_run=dry_run,
+                    fail_fast=fail_fast,
+                    hooks=hooks,
+                )
+        finally:
+            if no_save:
+                project.pyproject.reload()
+                project.lockfile.reload()

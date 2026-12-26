@@ -99,6 +99,15 @@ def test_add_command(project, pdm, mocker):
     do_add.assert_called_once()
 
 
+def test_do_add_no_save_does_not_leak_into_next_add(project, working_set, pdm):
+    Command.do_add(project, selection=GroupSelection(project), packages=["requests"], no_save=True)
+    pdm(["add", "pytz"], obj=project, strict=True)
+
+    dependencies = project.pyproject.metadata["dependencies"]
+    assert len(dependencies) == 1
+    assert dependencies[0].startswith("pytz")
+
+
 def test_add_workspace_member_updates_root_lockfile(project, core, repository):
     member_project = make_workspace_member(project, core)
 
