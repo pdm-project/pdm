@@ -297,7 +297,9 @@ def expand_env_vars_in_auth(url: str) -> str:
     """In-place expand the auth in url"""
     scheme, netloc, path, params, query, fragment = parse.urlparse(url)
     if "@" in netloc:
-        auth, rest = netloc.split("@", 1)
+        # The last "@" separates the auth from the host, the username itself
+        # may contain "@" (e.g. an email address).
+        auth, rest = netloc.rsplit("@", 1)
         auth = expand_env_vars(auth, True)
         netloc = f"{auth}@{rest}"
     return parse.urlunparse((scheme, netloc, path, params, query, fragment))
