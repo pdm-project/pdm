@@ -685,6 +685,32 @@ def test_convert_poetry(project):
     assert build["excludes"] == ["my_package/excluded.py"]
 
 
+@pytest.mark.parametrize(
+    "constraint,expected",
+    [
+        ("^1.26 || ^2.0", "<3.0,>=1.26"),
+        ("^1.26|^2.0", "<3.0,>=1.26"),
+        ("^1.0 || ^3.0", "!=2.*,<4.0,>=1.0"),
+        ("1.2.* || 1.4.*", "!=1.3.*,<1.5.0,>=1.2.0"),
+        ("^1.0 || *", ""),
+    ],
+)
+def test_convert_poetry_version_alternatives(constraint, expected):
+    assert list(poetry._convert_req("foo", constraint)) == [f"foo{expected}"]
+    assert list(poetry._convert_req("foo", {"version": constraint, "extras": ["bar"]})) == [f"foo[bar]{expected}"]
+
+
+@pytest.mark.parametrize("constraint", ["1.0 || 1.2", "^1.0 ||", "|| ^1.0"])
+def test_convert_poetry_unsupported_version_alternatives(constraint):
+    with pytest.raises(ValueError, match="ersion constraint"):
+        list(poetry._convert_req("foo", constraint))
+
+
+@pytest.mark.parametrize("python", ["~2.7 || ^3.4", "~2.7 | ^3.4", "~2.7|^3.4"])
+def test_convert_poetry_python_alternatives(python):
+    assert str(poetry._convert_python(python)) == "!=2.8.*,!=3.0.*,!=3.1.*,!=3.2.*,!=3.3.*,<4.0,>=2.7"
+
+
 def test_convert_poetry_sdist_only_include(project):
     pyproject = project.root / "pyproject.toml"
     pyproject.write_text(
@@ -1257,7 +1283,7 @@ def test_convert_error_preserve_metadata(project):
         poetry.convert(project, pyproject_file, ns())
     except MetaConvertError as e:
         assert e.data["name"] == "test-poetry"
-        assert "dependencies: Invalid specifier" in str(e)
+        assert "dependencies: Version constraint" in str(e)
     else:
         pytest.fail("Should raise MetaConvertError")
 
