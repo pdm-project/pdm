@@ -451,9 +451,23 @@ def test_add_group_with_normalized_name(project, pdm, working_set):
     assert "foo-bar" in project.lockfile.groups
     pdm(["sync", "-G", "foo.bar"], obj=project, strict=True)
     assert "requests" in working_set
-    result = pdm(["add", "-G", "foo-bar", "pytz"], obj=project)
+    pdm(["add", "-G", "foo-bar", "pytz"], obj=project, strict=True)
+    assert project.pyproject.dependency_groups == {"foo_bar": ["requests", "pytz>=2019.3"]}
+    assert "pytz" in project.get_locked_repository().candidates
+    assert "pytz" in working_set
+
+
+@pytest.mark.usefixtures("working_set")
+def test_add_to_group_spelled_in_two_ways(project, pdm):
+    project.pyproject.dependency_groups.update({"foo_bar": ["requests"]})
+    project.pyproject.settings["dev-dependencies"] = {"foo-bar": ["django"]}
+    project.pyproject.write()
+    # A name that matches neither could mean both
+    result = pdm(["add", "-G", "foo.bar", "pytz"], obj=project)
     assert result.exit_code != 0
-    assert "Group foo-bar already exists in another non-normalized form" in result.stderr
+    assert "Group foo.bar already exists in another non-normalized form" in result.stderr
+    pdm(["add", "-G", "foo_bar", "pytz"], obj=project, strict=True)
+    assert project.pyproject.dependency_groups["foo_bar"] == ["requests", "pytz>=2019.3"]
 
 
 @pytest.mark.usefixtures("working_set")
