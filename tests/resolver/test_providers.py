@@ -66,3 +66,23 @@ def test_get_preference_prioritizes_promoted_conflicts(project, repository):
     )
 
     assert promoted_preference < normal_preference
+
+
+def test_candidates_with_different_extras_are_prepared_separately(project, repository):
+    repository.add_candidate("foo", "1.0")
+    provider = project.get_provider()
+    bare = parse_requirement("foo==1.0")
+
+    def find_match(line):
+        req = parse_requirement(line)
+        identifier = req.identify()
+        requirements = {identifier: iter([req]), "foo": iter([bare])}
+        return next(provider.find_matches(identifier, requirements, {identifier: iter([])})())
+
+    find_match("foo").prepare(project.environment)
+    x = find_match("foo[x]")
+    x.prepare(project.environment)
+    y = find_match("foo[y]")
+
+    assert x.prepare(project.environment).req.extras == {"x"}
+    assert y.prepare(project.environment).req.extras == {"y"}

@@ -326,7 +326,9 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                     for can in workspace_candidates
                     if can not in incompat and all(self.is_satisfied_by(r, can) for r in reqs)
                 )
-            candidates = self._find_candidates(reqs[0])
+            # Copies share the prepared candidate and change its requirement, so foo[a] and foo[b]
+            # must not be copied from the same remembered candidates of foo.
+            candidates = self._iter_candidates(reqs[0]) if extras else self._find_candidates(reqs[0])
             return (
                 # In some cases we will use candidates from the bare requirement,
                 # this will miss the extra dependencies if any. So we associate the original
