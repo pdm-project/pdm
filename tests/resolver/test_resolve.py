@@ -7,6 +7,7 @@ from pdm.models.markers import EnvSpec
 from pdm.models.requirements import parse_requirement
 from pdm.models.specifiers import PySpecSet
 from pdm.project.lockfile import FLAG_DIRECT_MINIMAL_VERSIONS, FLAG_INHERIT_METADATA
+from pdm.resolver.providers import BaseProvider
 from pdm.resolver.reporters import LockReporter
 from pdm.utils import get_requirement_from_override
 from tests import FIXTURES
@@ -487,3 +488,149 @@ def test_resolve_record_markers(resolve, repository, project):
 )
 def test_requirement_from_override(name, value, output):
     assert get_requirement_from_override(name, value) == output
+
+
+@pytest.mark.parametrize("strategy", ["all", "reuse"])
+@pytest.mark.parametrize(
+    "requirements",
+    [
+        ["foo; python_version >= '3.10'", "foo"],
+        ["foo", "foo; python_version >= '3.10'"],
+        ["foo; python_version >= '3.10'", "bar"],
+        ["foo[x]; python_version >= '3.10'", "foo[x]"],
+    ],
+)
+def test_same_package_with_different_python_markers(resolve, repository, requirements, strategy):
+    repository.add_candidate("foo", "1.0", ">=3.8")
+    repository.add_dependencies(
+        "foo", "1.0", ["backport; python_version < '3.10'", "backport; python_version < '3.10' and extra == 'x'"]
+    )
+    repository.add_candidate("foo", "2.0", ">=3.10")
+    repository.add_dependencies("foo", "2.0", [])
+    repository.add_candidate("backport", "1.0")
+    repository.add_candidate("bar", "1.0")
+    repository.add_dependencies("bar", "1.0", ["foo"])
+
+    result = resolve(requirements, ">=3.8", inherit_metadata=True, strategy=strategy, tracked_names=())
+    assert result["foo"].version == "1.0"
+    assert result["backport"].req.marker.matches(EnvSpec.from_spec("==3.9.0", "linux", "cpython"))
+
+
+def test_same_package_covering_all_python_versions_in_parts(resolve, repository):
+    repository.add_candidate("foo", "1.0", ">=3.8")
+    repository.add_dependencies("foo", "1.0", ["old; python_version < '3.10'", "new; python_version >= '3.10'"])
+    repository.add_candidate("old", "1.0")
+    repository.add_candidate("new", "1.0")
+
+    result = resolve(["foo; python_version < '3.10'", "foo; python_version >= '3.10'"], ">=3.8")
+    assert result["foo"].version == "1.0"
+    assert {"old", "new"} <= result.keys()
+
+
+def test_same_package_with_different_platform_and_python_markers(resolve, repository):
+    repository.add_candidate("foo", "1.0", ">=3.8")
+    repository.add_dependencies("foo", "1.0", ["backport<2; sys_platform == 'linux' and python_version < '3.10'"])
+    repository.add_candidate("backport", "1.0")
+    repository.add_candidate("backport", "2.0")
+    requirements = [
+        "foo; sys_platform == 'linux' and python_version >= '3.10'",
+        "foo; sys_platform == 'win32' and python_version < '3.10'",
+        "backport>=2",
+    ]
+
+    # The dependency on backport<2 is never needed
+    result = resolve(requirements, ">=3.8", inherit_metadata=True)
+    assert result["backport"].version == "2.0"
+
+    # It is needed as soon as another package requires foo without a marker
+    repository.add_candidate("bar", "1.0")
+    repository.add_dependencies("bar", "1.0", ["foo"])
+    result = resolve([*requirements[:2], "bar"], ">=3.8", inherit_metadata=True)
+    assert result["backport"].version == "1.0"
+
+
+@pytest.mark.parametrize("extras", [("[x]", "[x]"), ("[x]", "[y]"), ("[x]", ""), ("", "[y]")])
+def test_extras_with_different_platform_and_python_markers(resolve, repository, extras):
+    repository.add_candidate("foo", "1.0", ">=3.8")
+    repository.add_dependencies(
+        "foo",
+        "1.0",
+        ["backport<2; sys_platform == 'linux' and python_version < '3.10'", "x; extra == 'x'", "y; extra == 'y'"],
+    )
+    for name, version in [("backport", "1.0"), ("backport", "2.0"), ("x", "1.0"), ("y", "1.0"), ("bar", "1.0")]:
+        repository.add_candidate(name, version)
+    requirements = [
+        f"foo{extras[0]}; sys_platform == 'linux' and python_version >= '3.10'",
+        f"foo{extras[1]}; sys_platform == 'win32' and python_version < '3.10'",
+    ]
+
+    # The dependency on backport<2 is never needed
+    result = resolve([*requirements, "backport>=2"], ">=3.8", inherit_metadata=True)
+    assert result["backport"].version == "2.0"
+    assert result["foo"].version == "1.0"
+
+    # It is needed as soon as another package requires foo on Linux with an older Python version
+    repository.add_dependencies("bar", "1.0", ["foo[x]; sys_platform == 'linux'"])
+    result = resolve([*requirements, "bar"], ">=3.8", inherit_metadata=True)
+    assert result["backport"].version == "1.0"
+    env = {"sys_platform": "linux", "python_version": "3.9", "python_full_version": "3.9.0"}
+    assert result["backport"].req.marker.evaluate(env)
+
+
+@pytest.mark.parametrize(
+    "root,nested", [("foo; python_version >= '3.10'", "foo"), ("foo", "foo<2")], ids=["python-range", "version"]
+)
+def test_resolve_circular_dependencies_of_package_pinned_again(resolve, repository, root, nested):
+    for version in ("1.0", "2.0"):
+        repository.add_candidate("foo", version)
+        repository.add_dependencies("foo", version, ["circle-a; python_version >= '3.10'"])
+    for name, dependency in {"circle-a": "circle-b", "circle-b": "circle-a", "top": "nested", "nested": nested}.items():
+        repository.add_candidate(name, "1.0")
+        repository.add_dependencies(name, "1.0", [dependency])
+
+    result = resolve([root, "top"], ">=3.8", inherit_metadata=True)
+    assert set(result) == {"foo", "top", "nested", "circle-a", "circle-b"}
+
+
+@pytest.mark.parametrize("platforms", [("win32", "linux"), ("linux", "win32")], ids=["win32-first", "linux-first"])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("python_marker", ["", " and python_version >= '3.10'"], ids=["all", "py310"])
+def test_same_package_on_different_platforms(resolve, repository, platforms, nested, python_marker):
+    repository.add_candidate("foo", "1.0")
+    repository.add_dependencies("foo", "1.0", ["child; sys_platform == 'linux'"])
+    repository.add_candidate("child", "1.0")
+    first, second = (f"foo; sys_platform == '{platform}'{python_marker}" for platform in platforms)
+    if nested:
+        repository.add_candidate("bar", "1.0")
+        repository.add_dependencies("bar", "1.0", [second])
+        second = "bar"
+
+    # The Python ranges are the same, but the child is only needed on one of the platforms
+    result = resolve([first, second], ">=3.8", inherit_metadata=True)
+    env = {"python_version": "3.11", "python_full_version": "3.11.0"}
+    assert result["child"].req.marker.evaluate({**env, "sys_platform": "linux"})
+    assert not result["child"].req.marker.evaluate({**env, "sys_platform": "win32"})
+
+
+@pytest.mark.parametrize(
+    "requirement,covered",
+    [
+        ("foo; sys_platform == 'linux' and python_version < '3.10'", True),
+        # Only the two linux requirements together cover all Python versions
+        ("foo; sys_platform == 'linux'", True),
+        ("foo; sys_platform == 'linux' and python_version >= '3.9'", True),
+        ("foo; sys_platform == 'win32' and python_version >= '3.12'", True),
+        ("foo; sys_platform == 'win32'", False),
+        ("foo; python_version >= '3.12'", False),
+        ("foo; sys_platform == 'darwin'", False),
+        ("foo", False),
+    ],
+)
+def test_combined_requirement_covers_environments(requirement, covered):
+    requirements = [
+        parse_requirement("foo; sys_platform == 'linux' and python_version < '3.10'"),
+        parse_requirement("foo; sys_platform == 'linux' and python_version >= '3.10'"),
+        parse_requirement("foo; sys_platform == 'win32' and python_version >= '3.10'"),
+    ]
+    combined = BaseProvider._cover_python_ranges(requirements[0], requirements)
+    assert BaseProvider._is_range_covered(parse_requirement(requirement), combined) is covered

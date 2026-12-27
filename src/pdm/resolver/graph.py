@@ -9,7 +9,8 @@ from dep_logic.markers import EmptyMarker
 from pdm.models.markers import Marker, get_marker
 
 if TYPE_CHECKING:
-    from resolvelib.resolvers import Criterion, Result
+    from resolvelib.resolvers import Criterion
+    from resolvelib.structs import State
 
     from pdm.models.candidates import Candidate
     from pdm.models.requirements import Requirement
@@ -56,7 +57,34 @@ def _identify_parent(parent: Candidate | None) -> str | None:
     return parent.identify() if parent else None
 
 
-def find_components(result: Result[Requirement, Candidate, str]) -> list[list[str]]:
+def remove_unreachable(state: State[Requirement, Candidate, str]) -> None:
+    """Remove the candidates that are no longer required by anything reachable from the top.
+
+    The resolver of resolvelib does the same, but it recurses endlessly on circular dependencies
+    if one of the packages in the circle has been pinned again.
+    """
+    keys = {id(candidate): key for key, candidate in state.mapping.items()}
+    children: dict[str | None, list[str]] = {}
+    for key, crit in state.criteria.items():
+        for parent in crit.iter_parent():
+            if parent is None:
+                children.setdefault(None, []).append(key)
+            elif id(parent) in keys:
+                children.setdefault(keys[id(parent)], []).append(key)
+
+    reachable: set[str] = set()
+    stack = children.get(None, [])[:]
+    while stack:
+        key = stack.pop()
+        if key not in reachable:
+            reachable.add(key)
+            stack.extend(children.get(key, ()))
+    for key in list(state.mapping):
+        if key not in reachable:
+            del state.mapping[key]
+
+
+def find_components(result: State[Requirement, Candidate, str]) -> list[list[str]]:
     """Split the packages into groups that all depend on each other, parents first.
 
     A package without circular dependencies is a group on its own. These are the strongly
@@ -102,9 +130,7 @@ def find_components(result: Result[Requirement, Candidate, str]) -> list[list[st
     return components
 
 
-def merge_markers(
-    result: Result[Requirement, Candidate, str], components: Iterable[Sequence[str]]
-) -> dict[str, Marker]:
+def merge_markers(result: State[Requirement, Candidate, str], components: Iterable[Sequence[str]]) -> dict[str, Marker]:
     """Traverse through the parent dependencies till the top
     and merge any requirement markers on the path.
     Return a map of Metaset for each candidate.
@@ -121,7 +147,7 @@ def merge_markers(
 
 
 def _resolve_cycle(
-    result: Result[Requirement, Candidate, str], cycle: Sequence[str], all_markers: dict[str, Marker]
+    result: State[Requirement, Candidate, str], cycle: Sequence[str], all_markers: dict[str, Marker]
 ) -> None:
     """Assume that no package in the cycle is needed, then add the conditions under which
     it is, until nothing changes. A path never has to visit a package twice, so there are
@@ -160,7 +186,7 @@ def _build_marker(crit: Criterion[Requirement, Candidate, str], resolved: dict[s
     return marker if marker is not None else get_marker("")
 
 
-def populate_groups(result: Result[Requirement, Candidate, str], components: Iterable[Sequence[str]]) -> None:
+def populate_groups(result: State[Requirement, Candidate, str], components: Iterable[Sequence[str]]) -> None:
     """Find where the candidates come from by traversing
     the dependency tree back to the top.
     """
