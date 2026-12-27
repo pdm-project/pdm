@@ -1,4 +1,5 @@
 import argparse
+import subprocess
 import sys
 from textwrap import dedent
 from unittest.mock import ANY
@@ -275,7 +276,22 @@ def test_init_non_interactive_initializes_git_by_default(project_no_init, pdm, m
 
     assert result.exit_code == 0
     confirm.assert_not_called()
-    initialize_git.assert_called_once_with(project_no_init)
+    initialize_git.assert_called_once_with(project_no_init, None)
+
+
+def test_init_non_interactive_stages_files_on_requested_branch(project_no_init, pdm, mocker):
+    mocker.patch("pdm.cli.commands.use.Command.do_use", return_value=PythonInfo.from_path(sys.executable))
+
+    result = pdm(["init", "-n", "--default-branch", "trunk"], obj=project_no_init)
+
+    assert result.exit_code == 0
+    root = project_no_init.root
+    assert (root / ".git").is_dir()
+    branch = subprocess.check_output(["git", "branch", "--show-current"], cwd=root, text=True).strip()
+    assert branch == "trunk"
+    staged = subprocess.check_output(["git", "diff", "--cached", "--name-only"], cwd=root, text=True)
+    assert "pyproject.toml" in staged.splitlines()
+    assert ".gitignore" in staged.splitlines()
 
 
 def test_new_command(project_no_init, pdm, mocker):

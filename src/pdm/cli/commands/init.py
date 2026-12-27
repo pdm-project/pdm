@@ -36,7 +36,7 @@ class Command(BaseCommand):
     def __init__(self) -> None:
         self.interactive = True
 
-    def initialize_git(self, project: Project) -> None:
+    def initialize_git(self, project: Project, branch: str | None = None) -> None:
         """Initialize a git repository if git is available and .git doesn't exist."""
         import shutil
         import subprocess
@@ -50,17 +50,37 @@ class Command(BaseCommand):
             project.core.ui.info("Git command not found, skipping initialization.")
             return
 
+        command = [git_command, "init"]
+        if branch:
+            command.extend(["-b", branch])
         try:
             subprocess.run(
-                [git_command, "init"],
+                command,
                 cwd=project.root,
                 check=True,
                 capture_output=True,
                 encoding="utf-8",
             )
-            project.core.ui.info("Git repository initialized successfully.")
         except subprocess.CalledProcessError as e:
             project.core.ui.error(f"Failed to initialize Git repository: {e.stderr}")
+            return
+        project.core.ui.info("Git repository initialized successfully.")
+        self._stage_generated_files(project, git_command)
+
+    def _stage_generated_files(self, project: Project, git_command: str) -> None:
+        """Stage files written by init. The repository was just created."""
+        import subprocess
+
+        try:
+            subprocess.run(
+                [git_command, "add", "-A"],
+                cwd=project.root,
+                check=True,
+                capture_output=True,
+                encoding="utf-8",
+            )
+        except subprocess.CalledProcessError as e:
+            project.core.ui.warn(f"Git repository initialized but failed to stage generated files: {e.stderr}")
 
     def do_init(self, project: Project, options: argparse.Namespace) -> None:
         """Bootstrap the project and create a pyproject.toml"""
@@ -86,7 +106,7 @@ class Command(BaseCommand):
         elif options.init_git and self.interactive:
             options.init_git = termui.confirm("Do you want to initialize a git repository?", default=True)
         if options.init_git:
-            self.initialize_git(project)
+            self.initialize_git(project, options.default_branch)
 
         hooks.try_emit("post_init")
 
@@ -293,6 +313,10 @@ class Command(BaseCommand):
         group.add_argument("--project-version", help="Specify the project's version")
         group.add_argument(
             "--no-git", dest="init_git", action="store_false", default=True, help="Do not initialize a git repository"
+        )
+        group.add_argument(
+            "--default-branch",
+            help="Branch name to use when initializing a new git repository",
         )
         parser.add_argument(
             "template", nargs="?", help="Specify the project template, which can be a local path or a Git URL"
