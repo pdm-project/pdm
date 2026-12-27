@@ -96,6 +96,17 @@ def test_outdated_skips_package_newer_than_index(project, pdm, index):
     assert json.loads(result.stdout) == []
 
 
+@pytest.mark.usefixtures("working_set")
+def test_outdated_fails_when_index_is_unreachable(project, pdm, mocker):
+    pdm(["add", "requests"], obj=project, strict=True, cleanup=False)
+    mocker.patch("unearth.PackageFinder.find_best_match", side_effect=OSError("Connection refused"))
+
+    result = pdm(["outdated"], obj=project, cleanup=False)
+
+    assert result.exit_code == 1
+    assert "Connection refused" in result.stderr
+
+
 @pytest.mark.parametrize(
     "installed, latest, expected",
     [
