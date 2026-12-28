@@ -346,7 +346,6 @@ skip_option = Option(
     " Can be supplied multiple times."
     ' Use ":all" to skip all hooks.'
     ' Use ":pre" and ":post" to skip all pre or post hooks.',
-    default=from_splitted_env("PDM_SKIP_HOOKS", ","),
 )
 
 update_strategy_group = ArgumentGroup("Update Strategy")

@@ -639,4 +639,7 @@ def run_script_if_present(script_name: str, sender: Project, hooks: HookManager,
 
 
 for hook in pdm_signals:
+    if hook == "pre_invoke":
+        # This plugin signal fires even for commands that should never run project scripts.
+        continue
     pdm_signals.signal(hook).connect(partial(run_script_if_present, hook), weak=False)

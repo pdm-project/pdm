@@ -6,7 +6,7 @@ from textwrap import dedent
 import pytest
 
 from pdm.cli import actions
-from pdm.cli.options import from_splitted_env
+from pdm.cli.hooks import HookManager
 from pdm.signals import pdm_signals
 
 pytestmark = pytest.mark.usefixtures("repository", "working_set", "local_finder")
@@ -162,7 +162,7 @@ def test_skip_option(project, pdm, capfd, args, _echo):
     }
     project.pyproject.write()
     capfd.readouterr()
-    pdm(["run", *shlex.split(args), "test"], strict=True, obj=project)
+    pdm(["run", *shlex.split(args), "test"], strict=True, obj=project, env={"PDM_SKIP_HOOKS": ":all"})
     out, _ = capfd.readouterr()
     assert "Pre-Test CALLED" not in out
     assert "Pre-First CALLED" in out
@@ -180,18 +180,18 @@ def test_skip_option(project, pdm, capfd, args, _echo):
         ("pre_test", ["pre_test"]),
         ("pre_test,post_test", ["pre_test", "post_test"]),
         ("pre_test , post_test", ["pre_test", "post_test"]),
-        (None, None),
-        (" ", None),
-        (" , ", None),
+        (None, []),
+        (" ", []),
+        (" , ", []),
     ],
 )
-def test_skip_option_default_from_env(env, expected, monkeypatch):
-    if env is not None:
+def test_skip_option_default_from_env(project, env, expected, monkeypatch):
+    if env is None:
+        monkeypatch.delenv("PDM_SKIP_HOOKS", raising=False)
+    else:
         monkeypatch.setenv("PDM_SKIP_HOOKS", env)
 
-    # Default value is set once and not easily testable
-    # so we test the function generating this default value
-    assert from_splitted_env("PDM_SKIP_HOOKS", ",") == expected
+    assert HookManager(project).skip == expected
 
 
 HookSpecs = namedtuple("HookSpecs", ["command", "hooks", "fixtures"])
@@ -256,6 +256,7 @@ def lock(project, capfd):
 def test_hooks(hooked_project, pdm, capfd, specs: HookSpecs):
     pdm(shlex.split(specs.command), strict=True, obj=hooked_project)
     out, _ = capfd.readouterr()
+    assert "pre_invoke CALLED" not in out
     for hook in specs.hooks:
         assert f"{hook} CALLED" in out
 

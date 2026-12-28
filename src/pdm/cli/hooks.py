@@ -4,13 +4,17 @@ import contextlib
 from collections.abc import Generator
 from typing import Any
 
+from pdm.cli.options import from_splitted_env
 from pdm.project.core import Project
 from pdm.signals import pdm_signals
+from pdm.utils import deprecation_warning
 
 
 class HookManager:
     def __init__(self, project: Project, skip: list[str] | None = None):
         self.project = project
+        if skip is None:
+            skip = from_splitted_env("PDM_SKIP_HOOKS", ",")
         self.skip = skip or []
 
     @contextlib.contextmanager
@@ -52,4 +56,7 @@ class HookManager:
         Emit a hook signal if rules allow it.
         """
         if self.should_run(name):
-            pdm_signals.signal(name).send(self.project, hooks=self, **kwargs)
+            signal = pdm_signals.signal(name)
+            if name == "pre_invoke" and signal.has_receivers_for(self.project):
+                deprecation_warning("The pre_invoke signal is deprecated. Use a hook such as pre_lock instead.")
+            signal.send(self.project, hooks=self, **kwargs)
