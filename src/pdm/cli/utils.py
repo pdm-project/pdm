@@ -333,22 +333,31 @@ def package_is_project(package: PackageNode, project: Project) -> bool:
     return project.is_distribution and package.name == normalize_name(project.name)
 
 
+def find_package_to_add(
+    package: PackageNode,
+    patterns: list[str],
+    iter_next: Callable[[PackageNode], Iterable[PackageNode | None]],
+) -> PackageNode | None:
+    """Find the first package that matches the patterns, starting from the given one."""
+    to_check = [package]
+    seen = {package}
+    while to_check:
+        package = to_check.pop(0)
+        if package_match_patterns(package, patterns):
+            return package
+        for node in iter_next(package):
+            # Packages can depend on each other, so check each of them only once.
+            if node and node not in seen:
+                seen.add(node)
+                to_check.append(node)
+    return None
+
+
 def _format_forward_dependency_graph(
     project: Project, graph: DirectedGraph[PackageNode | None], patterns: list[str]
 ) -> Tree:
     """Format dependency graph for output."""
     root = Tree("Dependencies", hide_root=True)
-
-    def find_package_to_add(package: PackageNode) -> PackageNode | None:
-        if not patterns:
-            return package
-        to_check = [package]
-        while to_check:
-            package = to_check.pop(0)
-            if package and package_match_patterns(package, patterns):
-                return package
-            to_check.extend(graph.iter_children(package))
-        return None
 
     all_dependencies = {
         r.identify(): r
@@ -356,7 +365,9 @@ def _format_forward_dependency_graph(
         for r in deps
         if not r.marker or r.marker.matches(project.environment.spec)
     }
-    top_level_dependencies = {find_package_to_add(node) for node in graph.iter_children(None) if node}
+    top_level_dependencies = {
+        find_package_to_add(node, patterns, graph.iter_children) for node in graph.iter_children(None) if node
+    }
     for package in sorted((node for node in top_level_dependencies if node), key=lambda p: p.name):
         required: set[str] = set()
         for parent in graph.iter_parents(package):
@@ -378,19 +389,12 @@ def _format_reverse_dependency_graph(
 ) -> Tree:
     """Format reverse dependency graph for output."""
 
-    def find_package_to_add(package: PackageNode) -> PackageNode | None:
-        if not patterns:
-            return package
-        to_check = [package]
-        while to_check:
-            package = to_check.pop(0)
-            if package and package_match_patterns(package, patterns):
-                return package
-            to_check.extend(graph.iter_parents(package))
-        return None
-
     root = Tree("Dependencies", hide_root=True)
-    leaf_nodes = {find_package_to_add(node) for node in graph if not list(graph.iter_children(node)) and node}
+    leaf_nodes = {
+        find_package_to_add(node, patterns, graph.iter_parents)
+        for node in graph
+        if not list(graph.iter_children(node)) and node
+    }
     for package in sorted((node for node in leaf_nodes if node), key=lambda p: p.name):
         if not package:
             continue
@@ -472,20 +476,6 @@ def package_match_patterns(package: PackageNode, patterns: list[str]) -> bool:
 def build_dependency_json_tree(
     project: Project, graph: DirectedGraph[PackageNode | None], reverse: bool, patterns: list[str]
 ) -> list[dict]:
-    def find_package_to_add(package: PackageNode) -> PackageNode | None:
-        if not patterns:
-            return package
-        to_check = [package]
-        while to_check:
-            package = to_check.pop(0)
-            if package and package_match_patterns(package, patterns):
-                return package
-            if reverse:
-                to_check.extend(graph.iter_parents(package))
-            else:
-                to_check.extend(graph.iter_children(package))
-        return None
-
     top_level_packages: Iterable[PackageNode | None]
     if reverse:
         top_level_packages = filter(lambda n: not list(graph.iter_children(n)), graph)  # leaf nodes
@@ -493,7 +483,8 @@ def build_dependency_json_tree(
     else:
         top_level_packages = graph.iter_children(None)  # root nodes
         build_dependency_json_subtree = build_forward_dependency_json_subtree
-    top_level_packages = {find_package_to_add(node) for node in top_level_packages if node}
+    iter_next = graph.iter_parents if reverse else graph.iter_children
+    top_level_packages = {find_package_to_add(node, patterns, iter_next) for node in top_level_packages if node}
     return [
         build_dependency_json_subtree(p, project, graph)
         for p in sorted((node for node in top_level_packages if node), key=lambda p: p.name)
