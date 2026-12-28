@@ -43,16 +43,16 @@ class CallbackWrapperStream(httpx2.SyncByteStream):
 
 
 class Repository:
-    def __init__(self, project: Project, config: RepositoryConfig) -> None:
+    def __init__(self, project: Project, config: RepositoryConfig, *, allow_oidc: bool = True) -> None:
         self.url = cast(str, config.url)
         self.session = project.environment._build_session([config])
 
         self._credentials_to_save: tuple[str, str, str] | None = None
         self.ui = project.core.ui
-        username, password = self._ensure_credentials(config.username, config.password)
+        username, password = self._ensure_credentials(config.username, config.password, allow_oidc=allow_oidc)
         self.session.auth = (username, password)
 
-    def _ensure_credentials(self, username: str | None, password: str | None) -> tuple[str, str]:
+    def _ensure_credentials(self, username: str | None, password: str | None, *, allow_oidc: bool) -> tuple[str, str]:
         from pdm.models.auth import keyring
 
         parsed_url = urlparse(self.url)
@@ -67,9 +67,10 @@ class Repository:
             auth = keyring.get_auth_info(self.url, username)
             if auth is not None:
                 return auth
-        token = self._get_pypi_token_via_oidc()
-        if token is not None:
-            return "__token__", token
+        if allow_oidc:
+            token = self._get_pypi_token_via_oidc()
+            if token is not None:
+                return "__token__", token
         if not termui.is_interactive():
             raise PdmUsageError("Username and password are required")
         username, password, save = self._prompt_for_credentials(netloc, username)

@@ -206,6 +206,7 @@ def test_publish_cli_args_and_env_var_precedence(project, monkeypatch, mocker):
             ca_certs="custom.pem",
             verify_ssl=None,
         ),
+        allow_oidc=True,
     )
 
     with monkeypatch.context() as m:
@@ -235,6 +236,7 @@ def test_publish_cli_args_and_env_var_precedence(project, monkeypatch, mocker):
                 ca_certs="override.pem",
                 verify_ssl=None,
             ),
+            allow_oidc=True,
         )
 
         PublishCommand.get_repository(
@@ -258,6 +260,7 @@ def test_publish_cli_args_and_env_var_precedence(project, monkeypatch, mocker):
                 ca_certs="custom.pem",
                 verify_ssl=None,
             ),
+            allow_oidc=True,
         )
 
 
@@ -393,6 +396,48 @@ def test_publish_project_only_repository_skips_named_keyring(project, mocker):
     PublishCommand.get_repository(project, options)
     assert init.call_args.args[1].password is None
     lookup.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["pypi", "private"])
+@pytest.mark.parametrize("env_password", [False, True])
+def test_publish_skips_oidc_for_untrusted_repository(project, mocker, monkeypatch, name, env_password):
+    oidc = mocker.patch.object(Repository, "_get_pypi_token_via_oidc", return_value=None)
+    project.project_config[f"repository.{name}.url"] = "https://other.org/upload"
+    if env_password:
+        monkeypatch.setenv("PDM_PUBLISH_PASSWORD", "upload-token")
+    else:
+        monkeypatch.delenv("PDM_PUBLISH_PASSWORD", raising=False)
+    options = Namespace(repository=name, username=None, password=None, ca_certs=None, verify_ssl=None)
+
+    with pytest.raises(PdmUsageError, match="Username and password are required"):
+        PublishCommand.get_repository(project, options)
+    oidc.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "repository,env_repo",
+    [
+        (None, None),
+        ("testpypi", None),
+        ("private", None),
+        ("https://other.org/upload", None),
+        (None, "https://other.org/upload"),
+    ],
+)
+def test_publish_allows_oidc_for_trusted_repository(project, mocker, monkeypatch, repository, env_repo):
+    oidc = mocker.patch.object(Repository, "_get_pypi_token_via_oidc", return_value="minted-token")
+    if env_repo:
+        monkeypatch.setenv("PDM_PUBLISH_REPO", env_repo)
+    else:
+        monkeypatch.delenv("PDM_PUBLISH_REPO", raising=False)
+    monkeypatch.delenv("PDM_PUBLISH_PASSWORD", raising=False)
+    project.global_config["repository.private.url"] = "https://example.org/upload/"
+    project.project_config["repository.private.url"] = "https://example.org/upload"
+    project.project_config["repository.other.url"] = "https://other.org/upload"
+    options = Namespace(repository=repository, username=None, password=None, ca_certs=None, verify_ssl=None)
+
+    PublishCommand.get_repository(project, options)
+    oidc.assert_called_once_with()
 
 
 @pytest.mark.parametrize("known_url", [True, False])
