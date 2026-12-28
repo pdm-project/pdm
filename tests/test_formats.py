@@ -194,6 +194,27 @@ def test_requirements_clean_line_strips_comments(line, expected):
     assert parser._clean_line(line) == expected
 
 
+@pytest.mark.parametrize("end", ["", "# via foo", "    # via foo", "# via foo \\"])
+def test_requirements_continuation_ends_at_blank_or_comment_line(end):
+    parser = requirements.RequirementParser(None)
+    parser.parse_lines(["six==1.0 \\", "    --hash=sha256:abc \\", end, "idna==3.0"])
+    assert [req.as_line() for req in parser.requirements] == ["six==1.0", "idna==3.0"]
+
+
+def test_requirements_options_repeated_on_one_line():
+    parser = requirements.RequirementParser(None)
+    parser.parse_lines(
+        [
+            "--extra-index-url https://a.example/simple --extra-index-url https://b.example/simple",
+            "--trusted-host a.example --trusted-host b.example",
+            "-f https://a.example/links -f https://b.example/links",
+        ]
+    )
+    assert parser.extra_index_urls == ["https://a.example/simple", "https://b.example/simple"]
+    assert parser.trusted_hosts == ["a.example", "b.example"]
+    assert parser.find_links == ["https://a.example/links", "https://b.example/links"]
+
+
 def test_convert_requirements_file_with_tab_before_comment(project):
     req_file = project.root.joinpath("reqs.txt")
     req_file.write_text("webassets==2.0\t# a tab-separated comment\n", encoding="utf-8")

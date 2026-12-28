@@ -61,9 +61,9 @@ class RequirementParser:
         parser = argparse.ArgumentParser()
         parser.add_argument("--index-url", "-i")
         parser.add_argument("--no-index", action="store_true")
-        parser.add_argument("--extra-index-url")
-        parser.add_argument("--find-links", "-f")
-        parser.add_argument("--trusted-host")
+        parser.add_argument("--extra-index-url", action="append")
+        parser.add_argument("--find-links", "-f", action="append")
+        parser.add_argument("--trusted-host", action="append")
         parser.add_argument("-e", "--editable", nargs="+")
         parser.add_argument("-r", "--requirement")
         self._parser = parser
@@ -94,11 +94,11 @@ class RequirementParser:
         if args.no_index:
             self.no_index = args.no_index
         if args.extra_index_url:
-            self.extra_index_urls.append(args.extra_index_url)
+            self.extra_index_urls.extend(args.extra_index_url)
         if args.find_links:
-            self.find_links.append(args.find_links)
+            self.find_links.extend(args.find_links)
         if args.trusted_host:
-            self.trusted_hosts.append(args.trusted_host)
+            self.trusted_hosts.extend(args.trusted_host)
         if args.editable:
             self.requirements.append(parse_requirement(" ".join(args.editable), True))
         if args.requirement:
@@ -114,15 +114,20 @@ class RequirementParser:
 
     def parse_lines(self, lines: Iterable[str], filename: str = "<temp file>") -> None:
         this_line = ""
-        for line in filter(None, map(self._clean_line, lines)):
-            if line.endswith("\\"):
+        for line in map(str.strip, lines):
+            # Like pip, join the lines before removing the comments, and let a blank
+            # line or a comment line end the requirement.
+            is_comment = line.startswith("#")
+            if line.endswith("\\") and not is_comment:
                 this_line += line[:-1].rstrip() + " "
                 continue
-            this_line += line
-            self._parse_line(filename, this_line)
+            self._parse_joined_line(filename, this_line + line)
             this_line = ""
-        if this_line:
-            self._parse_line(filename, this_line)
+        self._parse_joined_line(filename, this_line)
+
+    def _parse_joined_line(self, filename: str, line: str) -> None:
+        if line := self._clean_line(line):
+            self._parse_line(filename, line)
 
     def parse_file(self, filename_or_url: str) -> None:
         parsed = urllib.parse.urlparse(filename_or_url)
