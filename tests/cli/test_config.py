@@ -1,8 +1,32 @@
+import json
+import os
+import shlex
+import subprocess
+import sys
+
 import pytest
 
+from pdm.cli.commands.config import Command
 from pdm.exceptions import PdmUsageError
 from pdm.project.config import Config
 from pdm.utils import cd
+
+
+def test_config_edit_preserves_path_and_editor_arguments(tmp_path, monkeypatch):
+    editor = tmp_path / "test editor.py"
+    editor.write_text(
+        "import json, pathlib, sys\npathlib.Path(sys.argv[1]).write_text(json.dumps(sys.argv[2:]))\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "editor arguments.json"
+    args = [sys.executable, str(editor), str(output), "--wait", "two words"]
+    monkeypatch.setenv("VISUAL", subprocess.list2cmdline(args) if os.name == "nt" else shlex.join(args))
+    monkeypatch.setenv("PDM_TEST_DIR", "expanded")
+    path = tmp_path / "project's $PDM_TEST_DIR & %PDM_TEST_DIR%" / "pdm.toml"
+
+    Command().edit_file(path)
+
+    assert json.loads(output.read_text()) == ["--wait", "two words", str(path)]
 
 
 def test_config_command(project, pdm):

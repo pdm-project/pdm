@@ -48,10 +48,15 @@ class Command(BaseCommand):
         return "vi"
 
     def edit_file(self, path: Path) -> None:
+        import shlex
         import subprocess
 
         editor = self.get_editor()
-        proc = subprocess.Popen(f'{editor} "{path}"', shell=True)
+        if os.name == "nt":
+            # Pass the Windows command line directly, without cmd.exe expanding the path.
+            proc = subprocess.Popen(f"{editor} {subprocess.list2cmdline([str(path)])}")
+        else:
+            proc = subprocess.Popen(shlex.join([*shlex.split(editor), str(path)]), shell=True)
 
         if proc.wait() != 0:
             raise PdmUsageError(f"Editor {editor} exited abnormally")
