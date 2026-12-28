@@ -292,7 +292,10 @@ def test_venv_activate_error(pdm, project):
     assert result.exit_code != 0
     assert "No virtualenv with key" in result.stderr
 
-    project._saved_python = os.path.abspath("fake/bin/python")
+    python = project.root / "fake" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    project._saved_python = python.as_posix()
     result = pdm(["venv", "activate"], obj=project)
     assert result.exit_code != 0, result.output + result.stderr
     assert "Can't activate a non-venv Python" in result.stderr

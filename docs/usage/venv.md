@@ -55,10 +55,17 @@ pdm use -f /path/to/venv
 
 ## Virtualenv auto-detection
 
-When no interpreter is stored in the project config or `PDM_IGNORE_SAVED_PYTHON` env var is set, PDM will try to detect possible virtualenvs to use:
+When there is no usable saved interpreter or you set `PDM_IGNORE_SAVED_PYTHON`, PDM checks the active virtualenv first, unless you set `PDM_IGNORE_ACTIVE_VENV`.
+It then looks for `.venv`, `venv`, or `env` in the project root and for this project's environments under `venv.location`.
 
-- `venv`, `env`, `.venv` directories in the project root
-- The currently activated virtualenv, unless `PDM_IGNORE_ACTIVE_VENV` is set
+PDM only probes a discovered environment if it previously created or selected that interpreter for this project under your user account.
+PDM keeps these records in `trusted-interpreters` in its user data directory. Both copied interpreters and symlinks are supported.
+Changing the interpreter, its symlink target, or `pyvenv.cfg` can invalidate the record.
+
+After an upgrade or when using an environment created outside PDM, check that you trust the environment and its contents before running `pdm use --venv in-project` or `pdm use /path/to/venv`.
+These commands run the selected interpreter. To use a different environment without changing the saved selection, activate it and set `PDM_IGNORE_SAVED_PYTHON=1`.
+
+Automatic creation stops if the destination is a symlink or already contains files. To keep that environment and create a separate one, run `pdm venv create --name new-env` followed by `pdm use --venv new-env`.
 
 ## List all virtualenvs created with this project
 

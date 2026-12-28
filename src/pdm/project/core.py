@@ -29,6 +29,7 @@ from pdm.models.repositories import BaseRepository, LockedRepository
 from pdm.models.requirements import Requirement, parse_line, parse_requirement, strip_extras
 from pdm.models.specifiers import PySpecSet
 from pdm.project.config import Config, ensure_boolean
+from pdm.project.interpreters import is_trusted_python, remember_python
 from pdm.project.lockfile import FLAG_INHERIT_METADATA, Lockfile, load_lockfile
 from pdm.project.project_file import PyProject
 from pdm.project.workspace import WorkspaceManager
@@ -295,8 +296,11 @@ class Project:
         if os.getenv("PDM_PYTHON"):
             return os.getenv("PDM_PYTHON")
         with contextlib.suppress(FileNotFoundError):
-            path = self.root.joinpath(".pdm-python").read_text("utf-8").strip()
-            if Path(path).is_absolute():
+            python_file = self.root / ".pdm-python"
+            if python_file.is_symlink():
+                return None
+            path = python_file.read_text("utf-8").strip()
+            if is_trusted_python(self.root, Path(path)):
                 return path
         return None
 
@@ -310,10 +314,11 @@ class Project:
             return
         with open_for_write_no_symlink(python_file) as fp:
             fp.write(value)
+        remember_python(self.root, Path(value))
 
     def resolve_interpreter(self) -> PythonInfo:
         """Get the Python interpreter path."""
-        from pdm.cli.commands.venv.utils import iter_venvs
+        from pdm.cli.commands.venv.utils import iter_trusted_venvs
         from pdm.models.venv import get_venv_python
 
         def match_version(python: PythonInfo) -> bool:
@@ -356,7 +361,7 @@ class Project:
                     )
                     return python
             # otherwise, get a venv associated with the project
-            for _, venv in iter_venvs(self):
+            for venv in iter_trusted_venvs(self):
                 python = PythonInfo.from_path(venv.interpreter)
                 if match_version(python) and not (ignore_active_venv and is_active_venv(python)):
                     note(f"Virtualenv [success]{venv.root}[/] is reused.")
@@ -409,7 +414,6 @@ class Project:
             backend = "uv"
         venv_backend = BACKENDS[backend](self, python)
         path = venv_backend.create(
-            force=True,
             in_project=self.config["venv.in_project"],
             prompt=self.config["venv.prompt"],
             with_pip=self.config["venv.with_pip"],
