@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from dep_logic.specifiers import parse_version_specifier
 from unearth.utils import ARCHIVE_EXTENSIONS
 
 from pdm.compat import tomllib
@@ -49,10 +50,12 @@ def check_fingerprint(project: Project | None, filename: Path | str) -> bool:
 #: comma of a multi-constraint string, so ``>=1.0,<2.0`` produced ``>=1.0,,<2.0``.
 #: Poetry also accepts a space where that comma is, as in ``>=1.0 <2.0``; the
 #: lookahead requires at least one space there, and only accepts it in front of
-#: another operator. A constraint with no separator at all (``>=1.0<2.0``) and an
-#: unsupported ``||`` disjunction therefore keep failing loudly instead of being
-#: split into a set of constraints that all have to hold.
+#: another operator. A constraint with no separator at all (``>=1.0<2.0``)
+#: therefore keeps failing loudly.
 VERSION_RE = re.compile(r"([<>=!~^]*)\s*v?\s*(\d.*?)\s*(?=\s+[<>=!~^]|,|$)")
+
+#: Poetry accepts both ``||`` and ``|`` between alternatives.
+UNION_RE = re.compile(r"\s*\|\|?\s*")
 
 
 def _split_version_parts(version: str) -> tuple[str, list[int]]:
@@ -112,10 +115,25 @@ def _convert_specifier(version: str) -> str:
     return ",".join(parts)
 
 
+def _convert_version(version: str) -> str:
+    """Convert a Poetry version constraint, which may have alternatives, to a PEP 440 one."""
+    alternatives = UNION_RE.split(version.strip())
+    if len(alternatives) == 1:
+        return _convert_specifier(version)
+    if not all(alternatives):
+        raise ValueError(f"Invalid version constraint: {version}")
+    # PEP 440 has no "or", but the gaps can often be written as exclusions:
+    # `^1.0 || ^3.0` is `>=1.0,!=2.*,<4.0`.
+    result = str(functools.reduce(operator.or_, (parse_version_specifier(_convert_specifier(s)) for s in alternatives)))
+    if "||" in result:
+        raise ValueError(f"Version constraint can't be converted to a PEP 440 specifier: {version}")
+    return result
+
+
 def _convert_python(python: str) -> PySpecSet:
     if not python:
         return PySpecSet()
-    parts = [PySpecSet(_convert_specifier(s)) for s in python.split("||")]
+    parts = [PySpecSet(_convert_specifier(s)) for s in UNION_RE.split(python)]
     return functools.reduce(operator.or_, parts)
 
 
@@ -180,7 +198,7 @@ def _convert_req(
         for req in req_dict:
             yield from _convert_req(name, req, allow_editable)
     elif isinstance(req_dict, str):
-        pdm_req = fix_req_path(Requirement.from_req_dict(name, _convert_specifier(req_dict)))
+        pdm_req = fix_req_path(Requirement.from_req_dict(name, _convert_version(req_dict)))
         yield pdm_req.as_line()
     else:
         assert isinstance(req_dict, dict)
@@ -192,7 +210,7 @@ def _convert_req(
         if req_dict.pop("develop", False) and allow_editable and not is_archive:
             req_dict["editable"] = True
         if "version" in req_dict:
-            req_dict["version"] = _convert_specifier(str(req_dict["version"]))
+            req_dict["version"] = _convert_version(str(req_dict["version"]))
         markers: list[Marker] = []
         if "markers" in req_dict:
             markers.append(get_marker(req_dict.pop("markers")))  # type: ignore[arg-type]
