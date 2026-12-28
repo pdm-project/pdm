@@ -11,6 +11,7 @@ import secrets
 import urllib.parse as urlparse
 from collections.abc import Sequence
 from importlib.metadata import Distribution
+from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
@@ -20,7 +21,7 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.utils import parse_sdist_filename, parse_wheel_filename
 from typing_extensions import Self
 
-from pdm.exceptions import RequirementError
+from pdm.exceptions import PdmUsageError, RequirementError
 from pdm.models.backends import BuildBackend, get_relative_path
 from pdm.models.markers import Marker, get_marker
 from pdm.models.setup import Setup
@@ -28,6 +29,7 @@ from pdm.models.specifiers import PySpecSet, fix_legacy_specifier, get_specifier
 from pdm.utils import (
     add_ssh_scheme_to_git_uri,
     comparable_version,
+    get_requirement_from_override,
     normalize_name,
     split_path_fragments,
     url_to_path,
@@ -38,6 +40,7 @@ if TYPE_CHECKING:
     from unearth import Link
 
     from pdm._types import RequirementDict
+    from pdm.project import Project
 
 
 VCS_SCHEMA = ("git", "hg", "svn", "bzr")
@@ -87,6 +90,9 @@ class Requirement:
 
     def __post_init__(self) -> None:
         self.requires_python = self.marker.split_pyspec()[1] if self.marker else PySpecSet()
+        # The requirements that this one stands for during the resolution. Together they tell
+        # for which platforms and Python versions the package is needed.
+        self.combined_from: tuple[Requirement, ...] = ()
 
     @property
     def project_name(self) -> str | None:
@@ -471,6 +477,39 @@ class VcsRequirement(FileRequirement):
         repo = urlparse.urlunparse(parsed._replace(path=path, fragment=""))
         self.url = f"{vcs}+{repo}"
         self.repo, self.ref = repo, ref
+
+
+def check_dependency_url(url: str, project: Project) -> None:
+    """Only a URL template explicitly declared by the project may read its environment."""
+    path = url.removeprefix("file:///${PROJECT_ROOT}").removeprefix("{root:uri}")
+    # Hatch uses str.format, so checking only for the conventional {env:...}
+    # syntax would still allow other format fields to access Python objects.
+    if "{" not in path and not re.search(r"\$\{|\{env", urlparse.unquote(path)):
+        return
+
+    # Preparation can run in a worker thread. Read declarations directly rather
+    # than resolving groups, which changes the process working directory.
+    pyproject = project.pyproject
+    declarations = chain(
+        pyproject.metadata.get("dependencies", []),
+        *pyproject.metadata.get("optional-dependencies", {}).values(),
+        *pyproject.dev_dependencies.values(),
+        (get_requirement_from_override(k, v) for k, v in pyproject.resolution.get("overrides", {}).items()),
+    )
+    for line in declarations:
+        if not isinstance(line, str) or "{" not in urlparse.unquote(line):
+            continue
+        req = parse_line(line)
+        if not isinstance(req, FileRequirement):
+            continue
+        if req.get_full_url() == url:
+            return
+        if isinstance(req, VcsRequirement) and not req.editable:
+            # The lock file pins the project's requested ref to a concrete revision.
+            revision = urlparse.urlsplit(url).path.rpartition("@")[2]
+            if re.fullmatch(r"[\w.-]+", revision) and url == f"{req.url}@{revision}":
+                return
+    raise PdmUsageError("Environment variables in dependency URLs are only allowed in the project's own dependencies.")
 
 
 def filter_requirements_with_extras(

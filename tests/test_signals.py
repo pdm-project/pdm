@@ -4,9 +4,29 @@ from unittest import mock
 import pytest
 
 from pdm import signals
+from pdm.exceptions import PDMDeprecationWarning
 from pdm.models.candidates import Candidate
 from pdm.models.repositories import Package
 from pdm.models.requirements import Requirement
+
+
+def test_pre_invoke_is_deprecated_and_plugin_only(project, pdm, mocker):
+    project.pyproject.settings["scripts"] = {"pre_invoke": "echo hello"}
+    project.pyproject.write()
+    run_task = mocker.patch("pdm.cli.commands.run.TaskRunner.run_task", return_value=0)
+    handler = mock.Mock()
+    with signals.pre_invoke.connected_to(handler), pytest.warns(PDMDeprecationWarning, match="pre_invoke"):
+        pdm(["config", "pypi.url"], obj=project, strict=True)
+    handler.assert_called_once_with(project, hooks=mock.ANY, command="config", options=mock.ANY)
+    run_task.assert_not_called()
+
+
+@pytest.mark.parametrize("skip", [":all", ":pre", "pre_invoke"])
+def test_pre_invoke_respects_skip_env_without_skip_option(project, pdm, skip):
+    handler = mock.Mock()
+    with signals.pre_invoke.connected_to(handler):
+        pdm(["config", "pypi.url"], obj=project, env={"PDM_SKIP_HOOKS": skip}, strict=True)
+    handler.assert_not_called()
 
 
 def test_post_init_signal(project_no_init, pdm):

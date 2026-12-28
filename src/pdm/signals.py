@@ -124,7 +124,9 @@ Args:
     python (PythonInfo): Information about the new Python interpreter
 """
 pre_invoke: NamedSignal = pdm_signals.signal("pre_invoke")
-"""Called before any command is invoked.
+"""Deprecated plugin signal called before any command is invoked.
+
+Use the lifecycle signal for the relevant operation instead.
 
 Args:
     project (Project): The project object

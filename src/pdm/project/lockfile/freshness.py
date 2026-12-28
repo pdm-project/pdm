@@ -318,14 +318,14 @@ def _packages_cover_regions(
     return all((region & coverage) == region for region in regions)
 
 
-def _file_source_identity(requirement: FileRequirement, project: Project) -> tuple[Any, ...]:
+def _file_source_identity(requirement: FileRequirement) -> tuple[Any, ...]:
     common = (requirement.editable, requirement.subdirectory or "")
     if requirement.absolute_path is not None:
         return ("path", requirement.absolute_path.resolve(), *common)
     if isinstance(requirement, VcsRequirement):
-        repo = project.backend.expand_line(url_without_fragments(requirement.repo))
+        repo = url_without_fragments(requirement.repo)
         return ("vcs", requirement.vcs, repo, requirement.ref or "", *common)
-    url = project.backend.expand_line(url_without_fragments(requirement.get_full_url()))
+    url = url_without_fragments(requirement.get_full_url())
     return ("url", url, *common)
 
 
@@ -350,12 +350,12 @@ def _requirement_matches(
         ):
             return False
     elif isinstance(effective, FileRequirement):
-        expected_source = _file_source_identity(effective, project)
+        expected_source = _file_source_identity(effective)
         packages = [
             package
             for package in packages
             if isinstance(package.candidate.req, FileRequirement)
-            and _file_source_identity(package.candidate.req, project) == expected_source
+            and _file_source_identity(package.candidate.req) == expected_source
         ]
     else:  # pragma: no cover
         return False

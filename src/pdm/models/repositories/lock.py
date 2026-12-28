@@ -238,7 +238,7 @@ class LockedRepository(BaseRepository):
         url: str | None = None
         if not candidate.req.is_named and candidate.link is not None:
             url = candidate.link.url_without_fragment
-            url = self.environment.project.backend.expand_line(cast(str, url))
+            url = self.environment.project.backend.expand_project_root(cast(str, url))
             if url.startswith("file://"):
                 path = posixpath.normpath(url_to_path(url))
                 url = Path(path).as_uri()

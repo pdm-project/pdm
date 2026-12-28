@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Callable
 from datetime import datetime
@@ -89,7 +90,7 @@ class PDMPackageFinder(unearth.PackageFinder):
         )
 
     def _sort_key(self, package: Package) -> tuple:
-        from packaging.utils import BuildTag, canonicalize_name
+        from packaging.utils import BuildTag, InvalidWheelFilename, canonicalize_name, parse_wheel_filename
 
         if self.minimal_version:
             version_cls: Callable[[str], Version] = ReverseVersion
@@ -106,6 +107,9 @@ class PDMPackageFinder(unearth.PackageFinder):
                 compatibility = (-1, -1, -1, -1)
             else:
                 compatibility = compat
+            if link.filename.count("-") == 5:  # name-version-build-python-abi-platform
+                with contextlib.suppress(InvalidWheelFilename):
+                    build_tag = parse_wheel_filename(link.filename)[2]
             if canonicalize_name(package.name) in self.prefer_binary or ":all:" in self.prefer_binary:
                 prefer_binary = True
 

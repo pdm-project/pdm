@@ -13,7 +13,7 @@ from pdm.exceptions import BuildError
 from pdm.installers.manager import InstallManager
 from pdm.models.candidates import Candidate
 from pdm.models.repositories import Package
-from pdm.models.requirements import FileRequirement, Requirement, parse_requirement, strip_extras
+from pdm.models.requirements import FileRequirement, Requirement, check_dependency_url, parse_requirement, strip_extras
 from pdm.utils import is_editable, normalize_name
 
 
@@ -165,6 +165,7 @@ class BaseSynchronizer:
                 # We don't know whether a local dir has been changed, always update
                 return True
             assert can.link is not None
+            check_dependency_url(can.link.url_without_fragment, self.environment.project)
             if url != backend.expand_line(can.link.url_without_fragment):
                 return True
             direct_json = json.loads(content) if (content := dist.read_text("direct_url.json")) else None

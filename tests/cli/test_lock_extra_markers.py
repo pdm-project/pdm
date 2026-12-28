@@ -5,8 +5,7 @@ import hashlib
 import pytest
 
 from pdm.cli import actions
-from pdm.models.caches import CandidateInfoCache
-from pdm.models.candidates import Candidate
+from pdm.models.caches import JSONFileCache
 from pdm.models.markers import EnvSpec, get_marker
 from pdm.models.requirements import parse_requirement
 from pdm.project.lockfile import FLAG_INHERIT_METADATA
@@ -126,11 +125,12 @@ def test_lock_preserves_duplicate_dep_lines_across_extras(project, repository):
     assert packages["cond"].candidate.req.marker == get_marker('os_name == "nt" or os_name == "posix"')
 
 
-def test_dependency_cache_does_not_reuse_stripped_extra_markers(project, extra_dependencies):
-    candidate = Candidate(parse_requirement("foo[bar,qux]"), "foo", "1.0")
+@pytest.mark.parametrize("prefix", ["package_meta_", "package_meta_v2_"])
+def test_dependency_cache_does_not_reuse_stripped_extra_markers(project, extra_dependencies, prefix):
     python_hash = hashlib.sha1(str(project.environment.python_requires).encode()).hexdigest()
-    old_cache = CandidateInfoCache(project.cache("metadata") / f"package_meta_{python_hash}.json")
-    old_cache.set(candidate, (["bar-dep", "qux-dep", "shared", "conditional"], "", ""))
+    old_cache = JSONFileCache(project.cache("metadata") / f"{prefix}{python_hash}.json")
+    old_cache.set("foo[bar,qux]-1.0", (["bar-dep", "qux-dep", "shared", "conditional"], "", ""))
+    assert project.make_candidate_info_cache().cache_file != old_cache.cache_file
     project.add_dependencies(["foo[bar,qux]"])
     actions.do_lock(project)
     packages = {p.candidate.identify(): p for p in project.get_locked_repository().packages.values()}

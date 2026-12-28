@@ -1,0 +1,1 @@
+Consider every Python version a package is needed for when the package is required more than once with different `python_version` markers. Previously the lock file could miss dependencies, or pin a version that doesn't support some of the Python versions.

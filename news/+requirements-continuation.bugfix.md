@@ -1,0 +1,1 @@
+Fix `pdm import` dropping a requirement that follows a line continuation ended by a blank line or a comment, and keep every `--extra-index-url`, `--find-links` and `--trusted-host` given on one line of a requirements file.

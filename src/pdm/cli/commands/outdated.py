@@ -143,8 +143,8 @@ class Command(BaseCommand):
             collected.append(ListPackage(name, groups, "", candidate.version or ""))
 
         with environment.get_finder() as finder, ThreadPoolExecutor() as executor:
-            for package in collected:
-                executor.submit(self._populate_latest_version, finder, package)
+            # Read the results, so that an error such as an unreachable index is raised instead of dropped
+            list(executor.map(functools.partial(self._populate_latest_version, finder), collected))
 
         collected = sorted(
             [p for p in collected if self._is_outdated(p)],

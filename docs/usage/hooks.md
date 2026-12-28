@@ -8,7 +8,11 @@ It also provides hooks attached to these steps allowing for:
 - plugins to listen to the `pdm.signals` of the same name.
 - developers to define custom scripts with the same name.
 
-Besides, `pre_invoke` signal is emitted before ANY command is invoked, allowing plugins to modify the project or options beforehand.
+!!! warning "Deprecated signal"
+    PDM still sends `pre_invoke` to plugins before a command runs, but no longer
+    runs a project script of that name automatically. Migrate to a hook for the
+    relevant operation, such as `pre_lock` or `pre_build`. There is no direct
+    replacement that runs before every command.
 
 The built-in commands are currently split into 3 groups:
 
@@ -226,13 +230,12 @@ flowchart LR
 
 ## Skipping
 
-It is possible to control which task and hook runs for any built-in command as well as custom user scripts using the `--skip` option.
+Use `PDM_SKIP_HOOKS` to skip hooks for any command. Commands that support
+`--skip` also let you override this setting on the command line.
 
-It accepts a comma-separated list of hooks/task names to skip
+Both accept a comma-separated list of hook or task names to skip
 as well as the predefined `:all`, `:pre` and `:post` shortcuts
 respectively skipping all hooks, all `pre_*` hooks and all `post_*` hooks.
-You can also provide the skip list in `PDM_SKIP_HOOKS` environment variable
-but it will be overridden as soon as the `--skip` parameter is provided.
 
 Given the previous script block, running `pdm run --skip=:pre,post_test composite` will result in the following reduced lifecycle:
 

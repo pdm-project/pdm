@@ -4,6 +4,7 @@ import contextlib
 import dataclasses
 import hashlib
 import itertools
+import json
 import operator
 import os
 import re
@@ -876,6 +877,15 @@ class Project:
         add_group = deps_setter[int(dev)][1]
         return tomlkit.array().multiline(True), lambda x: add_group(x) if x else None
 
+    def group_spellings(self, group: str) -> set[str]:
+        """The names used in the pyproject.toml for the given group, which are the same when normalized"""
+        tables = (
+            self.pyproject.settings.get("dev-dependencies", {}),
+            self.pyproject.dependency_groups,
+            self.pyproject.metadata.get("optional-dependencies", {}),
+        )
+        return {name for table in tables for name in table if normalize_name(name) == normalize_name(group)}
+
     def add_dependencies(
         self,
         requirements: Iterable[str | Requirement],
@@ -891,7 +901,10 @@ class Project:
             )
             requirements = requirements.values()
         self.pyproject.open_for_write()
-        deps, setter = self.use_pyproject_dependencies(to_group, dev)
+        spellings = self.group_spellings(to_group)
+        # Add to the existing group if its name is only spelled differently
+        name = next(iter(spellings)) if len(spellings) == 1 and to_group != "default" else to_group
+        deps, setter = self.use_pyproject_dependencies(name, dev)
         updated_indices: set[int] = set()
 
         with cd(self.root):
@@ -954,12 +967,15 @@ class Project:
     def package_cache(self) -> PackageCache:
         return PackageCache(self.cache("packages"))
 
-    def make_candidate_info_cache(self) -> CandidateInfoCache:
+    def make_candidate_info_cache(self, sources: Sequence[RepositoryConfig] | None = None) -> CandidateInfoCache:
         from pdm.models.caches import CandidateInfoCache, EmptyCandidateInfoCache
 
-        python_hash = hashlib.sha1(str(self.environment.python_requires).encode()).hexdigest()
-        # v2 retains dependency extra markers on cached requirements.
-        file_name = f"package_meta_v2_{python_hash}.json"
+        # The referring page on a link need not identify the configured index.
+        if sources is None:
+            sources = self.sources
+        scope = (str(self.environment.python_requires), [(source.type, source.url) for source in sources])
+        scope_hash = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+        file_name = f"package_meta_v3_{scope_hash}.json"
         return (
             CandidateInfoCache(self.cache("metadata") / file_name)
             if self.core.state.enable_cache

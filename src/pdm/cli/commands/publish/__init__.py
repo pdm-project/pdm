@@ -178,7 +178,7 @@ class Command(BaseCommand):
             config.verify_ssl = options.verify_ssl
         if config.name != "__unknown__":
             config.populate_keyring_auth()
-        return Repository(project, config)
+        return Repository(project, config, allow_oidc=allow_credentials)
 
     def handle(self, project: Project, options: argparse.Namespace) -> None:
         hooks = HookManager(project, options.skip)

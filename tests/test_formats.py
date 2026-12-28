@@ -194,6 +194,27 @@ def test_requirements_clean_line_strips_comments(line, expected):
     assert parser._clean_line(line) == expected
 
 
+@pytest.mark.parametrize("end", ["", "# via foo", "    # via foo", "# via foo \\"])
+def test_requirements_continuation_ends_at_blank_or_comment_line(end):
+    parser = requirements.RequirementParser(None)
+    parser.parse_lines(["six==1.0 \\", "    --hash=sha256:abc \\", end, "idna==3.0"])
+    assert [req.as_line() for req in parser.requirements] == ["six==1.0", "idna==3.0"]
+
+
+def test_requirements_options_repeated_on_one_line():
+    parser = requirements.RequirementParser(None)
+    parser.parse_lines(
+        [
+            "--extra-index-url https://a.example/simple --extra-index-url https://b.example/simple",
+            "--trusted-host a.example --trusted-host b.example",
+            "-f https://a.example/links -f https://b.example/links",
+        ]
+    )
+    assert parser.extra_index_urls == ["https://a.example/simple", "https://b.example/simple"]
+    assert parser.trusted_hosts == ["a.example", "b.example"]
+    assert parser.find_links == ["https://a.example/links", "https://b.example/links"]
+
+
 def test_convert_requirements_file_with_tab_before_comment(project):
     req_file = project.root.joinpath("reqs.txt")
     req_file.write_text("webassets==2.0\t# a tab-separated comment\n", encoding="utf-8")
@@ -683,6 +704,32 @@ def test_convert_poetry(project):
     build = settings["build"]
     assert build["includes"] == ["lib/my_package", "tests", "CHANGELOG.md"]
     assert build["excludes"] == ["my_package/excluded.py"]
+
+
+@pytest.mark.parametrize(
+    "constraint,expected",
+    [
+        ("^1.26 || ^2.0", "<3.0,>=1.26"),
+        ("^1.26|^2.0", "<3.0,>=1.26"),
+        ("^1.0 || ^3.0", "!=2.*,<4.0,>=1.0"),
+        ("1.2.* || 1.4.*", "!=1.3.*,<1.5.0,>=1.2.0"),
+        ("^1.0 || *", ""),
+    ],
+)
+def test_convert_poetry_version_alternatives(constraint, expected):
+    assert list(poetry._convert_req("foo", constraint)) == [f"foo{expected}"]
+    assert list(poetry._convert_req("foo", {"version": constraint, "extras": ["bar"]})) == [f"foo[bar]{expected}"]
+
+
+@pytest.mark.parametrize("constraint", ["1.0 || 1.2", "^1.0 ||", "|| ^1.0"])
+def test_convert_poetry_unsupported_version_alternatives(constraint):
+    with pytest.raises(ValueError, match="ersion constraint"):
+        list(poetry._convert_req("foo", constraint))
+
+
+@pytest.mark.parametrize("python", ["~2.7 || ^3.4", "~2.7 | ^3.4", "~2.7|^3.4"])
+def test_convert_poetry_python_alternatives(python):
+    assert str(poetry._convert_python(python)) == "!=2.8.*,!=3.0.*,!=3.1.*,!=3.2.*,!=3.3.*,<4.0,>=2.7"
 
 
 def test_convert_poetry_sdist_only_include(project):
@@ -1257,7 +1304,7 @@ def test_convert_error_preserve_metadata(project):
         poetry.convert(project, pyproject_file, ns())
     except MetaConvertError as e:
         assert e.data["name"] == "test-poetry"
-        assert "dependencies: Invalid specifier" in str(e)
+        assert "dependencies: Version constraint" in str(e)
     else:
         pytest.fail("Should raise MetaConvertError")
 
@@ -1362,6 +1409,18 @@ def test_import_requirements_untrusted_host(project, tmp_path, url, trusted_host
     req_file.write_text(f"--index-url {url}\n--trusted-host {trusted_host}\n", encoding="utf-8")
     _, settings = requirements.convert(project, req_file, ns())
     assert settings["source"] == [{"name": "pypi", "url": url, "verify_ssl": True}]
+
+
+def test_export_expands_only_project_dependency_urls(project, monkeypatch):
+    monkeypatch.setenv("TEST_TOKEN", "test-value")
+    line = "demo @ https://example.org/${TEST_TOKEN}/demo-1.0.tar.gz"
+    req = parse_requirement(line)
+    with pytest.raises(PdmUsageError, match="Environment variables"):
+        requirements.export(project, [req], ns(hashes=False, expandvars=True))
+
+    project.pyproject.metadata["dependencies"] = [line]
+    result = requirements.export(project, [req], ns(hashes=False, expandvars=True))
+    assert line.replace("${TEST_TOKEN}", "test-value") in result
 
 
 def test_export_replace_project_root(project):

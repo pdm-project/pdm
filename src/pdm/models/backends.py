@@ -23,6 +23,10 @@ class BuildBackend(metaclass=abc.ABCMeta):
     def expand_line(self, line: str, expand_env: bool = True) -> str:
         return line
 
+    def expand_project_root(self, line: str) -> str:
+        """Resolve relative paths without interpreting metadata as a format string."""
+        return line
+
     def relative_path_to_url(self, path: str) -> str:
         return self.root.joinpath(path).as_uri()
 
@@ -51,8 +55,11 @@ class SetuptoolsBackend(BuildBackend):
 
 
 class PDMBackend(BuildBackend):
+    def expand_project_root(self, line: str) -> str:
+        return line.replace("file:///${PROJECT_ROOT}", self.root.as_uri())
+
     def expand_line(self, req: str, expand_env: bool = True) -> str:
-        line = req.replace("file:///${PROJECT_ROOT}", self.root.as_uri())
+        line = self.expand_project_root(req)
         if expand_env:
             line = expand_env_vars(line)
         return line
@@ -103,6 +110,11 @@ class EnvContext:
 
 
 class HatchBackend(BuildBackend):
+    def expand_project_root(self, line: str) -> str:
+        if "{root:real}" in line:
+            line = line.replace("{root:real}", self.root.resolve().as_posix())
+        return line.replace("{root:uri}", self.root.as_uri()).replace("{root}", self.root.as_posix())
+
     def expand_line(self, line: str, expand_env: bool = True) -> str:
         return line.format(
             env=EnvContext(expand=expand_env),
