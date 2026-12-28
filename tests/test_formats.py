@@ -1214,6 +1214,32 @@ def test_import_flit_module_metadata(project, pdm, tmp_path, source_dir, module_
     assert project.pyproject.metadata["description"] == "A demo package."
 
 
+def test_convert_flit_description_is_the_first_docstring_line(project, tmp_path):
+    pyproject_file = tmp_path / "pyproject.toml"
+    pyproject_file.write_text('[tool.flit.metadata]\nmodule = "demo"\nauthor = "Example"\n', encoding="utf-8")
+    (tmp_path / "demo.py").write_text(
+        '"""\nAn awesome demo.\n\nMore about this module.\n"""\n__version__ = "1.2.3"\n', encoding="utf-8"
+    )
+
+    result, _ = flit.convert(project, pyproject_file, None)
+    assert result["description"] == "An awesome demo."
+    assert result["version"] == "1.2.3"
+
+
+@pytest.mark.parametrize("module_path", ["ns/demo.py", "ns/demo/__init__.py", "src/ns/demo/__init__.py"])
+def test_convert_flit_namespace_package(project, tmp_path, module_path):
+    pyproject_file = tmp_path / "pyproject.toml"
+    pyproject_file.write_text('[tool.flit.metadata]\nmodule = "ns.demo"\nauthor = "Example"\n', encoding="utf-8")
+    source = tmp_path / module_path
+    source.parent.mkdir(parents=True)
+    source.write_text('"""An awesome demo."""\n__version__ = "1.2.3"\n', encoding="utf-8")
+
+    result, _ = flit.convert(project, pyproject_file, None)
+    assert result["name"] == "ns.demo"
+    assert result["description"] == "An awesome demo."
+    assert result["version"] == "1.2.3"
+
+
 def test_convert_flit_author_and_maintainer_without_email(project, tmp_path):
     pyproject_file = tmp_path / "pyproject.toml"
     pyproject_file.write_text(

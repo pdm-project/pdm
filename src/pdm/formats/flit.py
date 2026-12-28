@@ -77,7 +77,11 @@ def get_docstring_and_version_via_ast(
             break
     else:
         version = None
-    return ast.get_docstring(node), version
+    docstring = ast.get_docstring(node)
+    if docstring is not None:
+        # Flit only takes the first line as the summary, which can't have line breaks.
+        docstring = next(iter(docstring.strip().splitlines()), None)
+    return docstring, version
 
 
 class FlitMetaConverter(MetaConverter):
@@ -105,11 +109,13 @@ class FlitMetaConverter(MetaConverter):
         module = metadata.pop("module")
         self._data["name"] = metadata.pop("dist-name", module)
         # version and description
+        # A dotted name is a module in a namespace package
+        module_path = module.replace(".", "/")
         for prefix in (Path(), Path("src")):
-            source = prefix / module / "__init__.py"
+            source = prefix / module_path / "__init__.py"
             if source.exists():
                 break
-            source = prefix / f"{module}.py"
+            source = prefix / f"{module_path}.py"
             if source.exists():
                 break
 
