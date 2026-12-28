@@ -2,13 +2,48 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Iterator
 from typing import Any
+
+
+def _iter_lines(value: Any) -> Iterator[str]:
+    """Yield the items of a string or a (nested) iterable of strings like setuptools does,
+    which reads a string as one item per line and skips empty lines and comments.
+    """
+    if value is None:
+        return
+    if not isinstance(value, str):
+        for item in value:
+            yield from _iter_lines(item)
+        return
+    for line in value.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            yield line
+
+
+def _iter_requirements(value: Any) -> Iterator[str]:
+    for line in _iter_lines(value):
+        yield line.partition(" #")[0].strip()
+
+
+def _parse_entry_points(value: str) -> dict[str, list[str]]:
+    """Parse the entry points given as the text of an ``entry_points.txt``"""
+    result: dict[str, list[str]] = {}
+    group = ""
+    for line in _iter_lines(value):
+        if line.startswith("[") and line.endswith("]"):
+            group = line[1:-1].strip()
+        else:
+            result.setdefault(group, []).append(line)
+    return result
 
 
 def _parse_setup_cfg(path: str) -> dict[str, Any]:
     import configparser
 
-    setup_cfg = configparser.ConfigParser()
+    # Like setuptools, don't give `%` a special meaning
+    setup_cfg = configparser.RawConfigParser()
     setup_cfg.read(path, encoding="utf-8")
 
     result: dict[str, Any] = {}
@@ -19,6 +54,9 @@ def _parse_setup_cfg(path: str) -> dict[str, Any]:
 
     if "name" in metadata:
         result["name"] = metadata["name"]
+
+    if "version" in metadata and not metadata["version"].startswith(("attr:", "file:")):
+        result["version"] = metadata["version"]
 
     if "description" in metadata:
         result["description"] = metadata["description"]
@@ -43,7 +81,7 @@ def _parse_setup_cfg(path: str) -> dict[str, Any]:
         result["keywords"] = keywords if len(keywords) > 1 else keywords[0]
 
     if "classifiers" in metadata:
-        result["classifiers"] = metadata["classifiers"].strip().splitlines()
+        result["classifiers"] = list(_iter_lines(metadata["classifiers"]))
 
     if "url" in metadata:
         result["url"] = metadata["url"]
@@ -53,7 +91,7 @@ def _parse_setup_cfg(path: str) -> dict[str, Any]:
 
     if "project_urls" in metadata:
         result["project_urls"] = dict(
-            [u.strip() for u in url.split("=", 1)] for url in metadata["project_urls"].strip().splitlines()
+            [u.strip() for u in url.split("=", 1)] for url in _iter_lines(metadata["project_urls"])
         )
 
     if "long_description" in metadata:
@@ -68,22 +106,22 @@ def _parse_setup_cfg(path: str) -> dict[str, Any]:
             result["python_requires"] = options["python_requires"]
 
         if "install_requires" in options:
-            result["install_requires"] = options["install_requires"].strip().splitlines()
+            result["install_requires"] = list(_iter_lines(options["install_requires"]))
 
         if "package_dir" in options:
             result["package_dir"] = dict(
-                [p.strip() for p in d.split("=", 1)] for d in options["package_dir"].strip().splitlines()
+                [p.strip() for p in d.split("=", 1)] for d in _iter_lines(options["package_dir"])
             )
 
     if setup_cfg.has_section("options.extras_require"):
         result["extras_require"] = {
-            feature: dependencies.strip().splitlines()
+            feature: list(_iter_lines(dependencies))
             for feature, dependencies in setup_cfg["options.extras_require"].items()
         }
 
     if setup_cfg.has_section("options.entry_points"):
         result["entry_points"] = {
-            entry_point: definitions.strip().splitlines()
+            entry_point: list(_iter_lines(definitions))
             for entry_point, definitions in setup_cfg["options.entry_points"].items()
         }
 
@@ -114,7 +152,7 @@ SUPPORTED_ARGS = (
 
 
 def fake_setup(**kwargs):
-    setup_kwargs.update((k, v) for k, v in kwargs.items() if k in SUPPORTED_ARGS)
+    setup_kwargs.update((k, v) for k, v in kwargs.items() if k in SUPPORTED_ARGS and v is not None)
 
 
 def clean_metadata(metadata: dict[str, Any]) -> None:
@@ -152,12 +190,19 @@ def clean_metadata(metadata: dict[str, Any]) -> None:
             keywords = [k.strip() for k in keywords.split(",")]
         metadata["keywords"] = keywords
 
+    if "install_requires" in metadata:
+        metadata["install_requires"] = list(_iter_requirements(metadata["install_requires"]))
+    if "extras_require" in metadata:
+        metadata["extras_require"] = {
+            extra: list(_iter_requirements(requires)) for extra, requires in metadata["extras_require"].items()
+        }
+
+    if isinstance(metadata.get("entry_points"), str):
+        metadata["entry_points"] = _parse_entry_points(metadata["entry_points"])
     if "entry_points" in metadata and isinstance(metadata["entry_points"], dict):
         entry_points = {}
         for entry_point, definitions in metadata["entry_points"].items():
-            if isinstance(definitions, str):
-                definitions = [definitions]
-            definitions = dict(sorted(d.replace(" ", "").split("=", 1) for d in definitions))
+            definitions = dict(sorted(d.replace(" ", "").split("=", 1) for d in _iter_lines(definitions)))
 
             entry_points[entry_point] = definitions
         if entry_points:

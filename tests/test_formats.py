@@ -1456,6 +1456,97 @@ def test_convert_setup_py_project(project, pdm):
     assert settings == {"package-dir": "src"}
 
 
+def test_convert_setup_cfg_project(project, tmp_path):
+    setup_cfg = tmp_path / "setup.cfg"
+    setup_cfg.write_text(
+        """\
+[metadata]
+name = demo
+version = 1.2.3
+description = 100% pure Python
+classifiers =
+    Programming Language :: Python :: 3
+
+    Framework :: Django
+
+[options]
+install_requires =
+    requests
+
+    flask
+
+[options.entry_points]
+console_scripts =
+    a = demo:a
+
+    b = demo:b
+""",
+        encoding="utf-8",
+    )
+    result, _ = setup_py.convert(project, setup_cfg, ns())
+    assert result == {
+        "name": "demo",
+        "version": "1.2.3",
+        "description": "100% pure Python",
+        "classifiers": ["Framework :: Django", "Programming Language :: Python :: 3"],
+        "dependencies": ["flask", "requests"],
+        "scripts": {"a": "demo:a", "b": "demo:b"},
+    }
+
+
+def test_convert_setup_cfg_dynamic_version(project, tmp_path):
+    setup_cfg = tmp_path / "setup.cfg"
+    setup_cfg.write_text("[metadata]\nname = demo\nversion = attr: demo.__version__\n", encoding="utf-8")
+    result, _ = setup_py.convert(project, setup_cfg, ns())
+    assert result == {"name": "demo"}
+
+
+@pytest.mark.usefixtures("local_finder")
+def test_convert_setup_py_value_forms(project, pdm, tmp_path):
+    project._saved_python = None
+    project.project_config["python.use_venv"] = True
+    pdm(["add", "setuptools"], obj=project)
+    setup_file = tmp_path / "demo" / "setup.py"
+    setup_file.parent.mkdir()
+
+    def convert(kwargs):
+        setup_file.write_text(f"from setuptools import setup\nsetup(name='demo', {kwargs})\n", encoding="utf-8")
+        result, _ = setup_py.convert(project, setup_file, ns())
+        assert result.pop("name") == "demo"
+        return result
+
+    # A string has one requirement per line
+    assert convert(
+        "install_requires='requests\\n# comment\\nflask>=1  # comment', extras_require={'dev': 'pytest'}"
+    ) == {
+        "dependencies": ["flask>=1", "requests"],
+        "optional-dependencies": {"dev": ["pytest"]},
+    }
+    # Extras with a marker
+    assert convert(
+        """install_requires=["requests"], extras_require={
+            ":python_version<'3.8'": ["tomli", "foo; os_name=='nt'"],
+            "dev:sys_platform=='win32'": ["colorama"],
+            "dev": ["pytest"],
+        }"""
+    ) == {
+        "dependencies": [
+            'foo; os_name == "nt" and python_version < "3.8"',
+            "requests",
+            'tomli; python_version < "3.8"',
+        ],
+        "optional-dependencies": {"dev": ['colorama; sys_platform == "win32"', "pytest"]},
+    }
+    # Entry points as the text of entry_points.txt, or with several in one string
+    expected = {"scripts": {"a": "demo:a", "b": "demo:b"}, "entry-points": {"my.group": {"c": "demo"}}}
+    assert (
+        convert("entry_points='[console_scripts]\\na = demo:a\\nb = demo:b\\n\\n[my.group]\\nc = demo\\n'") == expected
+    )
+    assert convert("entry_points={'console_scripts': 'a = demo:a\\nb = demo:b', 'my.group': ['c = demo']}") == expected
+    # None is the same as not given
+    assert convert("license=None, url=None, install_requires=None, extras_require=None, entry_points=None") == {}
+
+
 def test_convert_poetry_project_with_circular_dependency(project):
     parent_file = FIXTURES / "projects/poetry-with-circular-dep/pyproject.toml"
     child_file = FIXTURES / "projects/poetry-with-circular-dep/packages/child/pyproject.toml"

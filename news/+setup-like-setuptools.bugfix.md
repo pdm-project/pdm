@@ -1,0 +1,1 @@
+Importing a `setup.py` or `setup.cfg` reads the values like setuptools does: requirements and entry points given as a string, extras with a marker, `None`, and the version, `%` and empty lines in `setup.cfg`.
