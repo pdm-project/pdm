@@ -22,7 +22,7 @@ def make_repository(mocker):
     repository.targets = []
     repository.env_spec = EnvSpec.current()
     repository.environment = mocker.Mock()
-    repository.environment.project.backend.expand_line.side_effect = lambda value: value
+    repository.environment.project.backend.expand_project_root.side_effect = lambda value: value
     repository.environment.project.python_requires = PySpecSet(">=3.9")
     repository.environment.python_requires = PySpecSet(">=3.9")
     return repository

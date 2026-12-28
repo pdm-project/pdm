@@ -369,8 +369,8 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
         backend = self.repository.environment.project.backend
         if req1.path and req2.path:
             return os.path.normpath(req1.path.absolute()) == os.path.normpath(req2.path.absolute())
-        left = backend.expand_line(url_without_fragments(req1.get_full_url()))
-        right = backend.expand_line(url_without_fragments(req2.get_full_url()))
+        left = backend.expand_project_root(url_without_fragments(req1.get_full_url()))
+        right = backend.expand_project_root(url_without_fragments(req2.get_full_url()))
         return left == right
 
     def is_satisfied_by(self, requirement: Requirement, candidate: Candidate) -> bool:

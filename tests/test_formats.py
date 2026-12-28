@@ -1411,6 +1411,18 @@ def test_import_requirements_untrusted_host(project, tmp_path, url, trusted_host
     assert settings["source"] == [{"name": "pypi", "url": url, "verify_ssl": True}]
 
 
+def test_export_expands_only_project_dependency_urls(project, monkeypatch):
+    monkeypatch.setenv("TEST_TOKEN", "test-value")
+    line = "demo @ https://example.org/${TEST_TOKEN}/demo-1.0.tar.gz"
+    req = parse_requirement(line)
+    with pytest.raises(PdmUsageError, match="Environment variables"):
+        requirements.export(project, [req], ns(hashes=False, expandvars=True))
+
+    project.pyproject.metadata["dependencies"] = [line]
+    result = requirements.export(project, [req], ns(hashes=False, expandvars=True))
+    assert line.replace("${TEST_TOKEN}", "test-value") in result
+
+
 def test_export_replace_project_root(project):
     artifact = FIXTURES / "artifacts/first-2.0.2-py2.py3-none-any.whl"
     shutil.copy2(artifact, project.root)

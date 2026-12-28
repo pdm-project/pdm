@@ -12,7 +12,7 @@ from pdm import termui
 from pdm.exceptions import CandidateInfoNotFound, PackageWarning
 from pdm.models.candidates import Candidate
 from pdm.models.markers import EnvSpec
-from pdm.models.requirements import Requirement, parse_line
+from pdm.models.requirements import FileRequirement, Requirement, check_dependency_url, parse_line
 from pdm.models.specifiers import PySpecSet
 from pdm.utils import filtered_sources, normalize_name
 
@@ -92,6 +92,10 @@ class BaseRepository:
             if last_ext_info is not None:
                 raise last_ext_info[1].with_traceback(last_ext_info[2])  # type: ignore[union-attr]
 
+        # JSON, cached and locked metadata can bypass PreparedCandidate.
+        for req in requirements:
+            if isinstance(req, FileRequirement):
+                check_dependency_url(req.get_full_url(), self.environment.project)
         candidate.requires_python = requires_python
         candidate.summary = summary
         return requirements, PySpecSet(requires_python), summary
@@ -293,10 +297,12 @@ class BaseRepository:
             if not logged:
                 termui.logger.info("Fetching hashes for %s", candidate)
                 logged = True
+            # Only the download needs credentials. Keep the original URL template in the lock file.
+            locked_link = candidate.link if req.is_file_or_url and candidate.link else link
             result.append(
                 {
-                    "url": link.url_without_fragment,
-                    "file": link.filename,
+                    "url": locked_link.url_without_fragment,
+                    "file": locked_link.filename,
                     "hash": self._hash_cache.get_hash(link, self.environment.session),
                 }
             )

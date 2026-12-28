@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 from pdm.environments import BareEnvironment
 from pdm.exceptions import PdmException, PdmUsageError
 from pdm.formats.base import make_array
-from pdm.models.requirements import FileRequirement, Requirement, parse_requirement
+from pdm.models.requirements import FileRequirement, Requirement, check_dependency_url, parse_requirement
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -275,7 +275,9 @@ def export(
             line = f"-e {req.str_path}{extras}{marker}"
         else:
             line = req.as_line()
-        line = project.backend.expand_line(line, options.expandvars)
+        if isinstance(req, FileRequirement) and (url := req.get_full_url()):
+            check_dependency_url(url, project)
+            line = line.replace(url, project.backend.expand_line(url, options.expandvars), 1)
         if line in collected_req:
             continue
         lines.append(line)

@@ -26,6 +26,7 @@ from pdm.models.requirements import (
     Requirement,
     VcsRequirement,
     _egg_info_re,
+    check_dependency_url,
     filter_requirements_with_extras,
 )
 from pdm.models.setup import Setup
@@ -358,8 +359,10 @@ class PreparedCandidate:
     def _replace_url_vars(self, link: Link | None) -> Link | None:
         if link is None:
             return None
-        url = self.environment.project.backend.expand_line(link.normalized)
-        return dataclasses.replace(link, url=url)
+        url, sep, fragment = link.normalized.partition("#")
+        check_dependency_url(url, self.environment.project)
+        url = self.environment.project.backend.expand_line(url)
+        return dataclasses.replace(link, url=url + sep + fragment)
 
     @cached_property
     def revision(self) -> str:
@@ -651,14 +654,10 @@ class PreparedCandidate:
             name=metadata.get("name"),
             summary=metadata.get("description"),
             version=metadata.get("version", "0.0.0"),
-            install_requires=list(
-                map(
-                    backend.expand_line,
-                    metadata.get("dependencies", []),
-                )
-            ),
+            install_requires=list(map(backend.expand_project_root, metadata.get("dependencies", []))),
             extras_require={
-                k: list(map(backend.expand_line, v)) for k, v in metadata.get("optional-dependencies", {}).items()
+                k: list(map(backend.expand_project_root, v))
+                for k, v in metadata.get("optional-dependencies", {}).items()
             },
             python_requires=metadata.get("requires-python"),
         )
@@ -700,7 +699,11 @@ class PreparedCandidate:
     def get_dependencies_from_metadata(self) -> list[Requirement]:
         """Get the dependencies of a candidate from metadata."""
         extras = self.req.extras or ()
-        return filter_requirements_with_extras(self.metadata.requires or [], extras, keep_extra_markers=True)
+        requirements = filter_requirements_with_extras(self.metadata.requires or [], extras, keep_extra_markers=True)
+        for req in requirements:
+            if isinstance(req, FileRequirement):
+                check_dependency_url(req.get_full_url(), self.environment.project)
+        return requirements
 
     def should_cache(self) -> bool:
         """Determine whether to cache the dependencies and built wheel."""

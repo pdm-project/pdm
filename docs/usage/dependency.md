@@ -126,7 +126,9 @@ dependencies = [
 ]
 ```
 
-These variables will be read from the environment variables when installing the project.
+PDM reads these variables when it fetches a dependency whose URL you declared in your project.
+A URL supplied only by another package's metadata or a lock file cannot use environment variables.
+If a private dependency needs credentials, declare its full URL in your own project.
 
 ### Add development only dependencies
 
