@@ -727,6 +727,13 @@ def test_convert_poetry_unsupported_version_alternatives(constraint):
         list(poetry._convert_req("foo", constraint))
 
 
+@pytest.mark.parametrize("python", ["^3.11 |", "^3.11 ||", "|| ^3.11", "^3.9 | | ^3.11"])
+def test_convert_poetry_empty_python_alternative(python):
+    # An empty alternative must not remove the limit
+    with pytest.raises(ValueError, match="Invalid version constraint"):
+        poetry._convert_python(python)
+
+
 @pytest.mark.parametrize("python", ["~2.7 || ^3.4", "~2.7 | ^3.4", "~2.7|^3.4"])
 def test_convert_poetry_python_alternatives(python):
     assert str(poetry._convert_python(python)) == "!=2.8.*,!=3.0.*,!=3.1.*,!=3.2.*,!=3.3.*,<4.0,>=2.7"

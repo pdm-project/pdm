@@ -115,13 +115,19 @@ def _convert_specifier(version: str) -> str:
     return ",".join(parts)
 
 
+def _split_alternatives(version: str) -> list[str]:
+    alternatives = UNION_RE.split(version.strip())
+    # An empty alternative would allow any version
+    if len(alternatives) > 1 and not all(alternatives):
+        raise ValueError(f"Invalid version constraint: {version}")
+    return alternatives
+
+
 def _convert_version(version: str) -> str:
     """Convert a Poetry version constraint, which may have alternatives, to a PEP 440 one."""
-    alternatives = UNION_RE.split(version.strip())
+    alternatives = _split_alternatives(version)
     if len(alternatives) == 1:
         return _convert_specifier(version)
-    if not all(alternatives):
-        raise ValueError(f"Invalid version constraint: {version}")
     # PEP 440 has no "or", but the gaps can often be written as exclusions:
     # `^1.0 || ^3.0` is `>=1.0,!=2.*,<4.0`.
     result = str(functools.reduce(operator.or_, (parse_version_specifier(_convert_specifier(s)) for s in alternatives)))
@@ -133,7 +139,7 @@ def _convert_version(version: str) -> str:
 def _convert_python(python: str) -> PySpecSet:
     if not python:
         return PySpecSet()
-    parts = [PySpecSet(_convert_specifier(s)) for s in UNION_RE.split(python)]
+    parts = [PySpecSet(_convert_specifier(s)) for s in _split_alternatives(python)]
     return functools.reduce(operator.or_, parts)
 
 
