@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import pytest
-from unearth import PackageFinder
+from unearth import Link, PackageFinder
 
 from pdm._types import RepositoryConfig
 from pdm.exceptions import CandidateNotFound
+from pdm.models.candidates import Candidate, MetadataDistribution, PreparedCandidate
 from pdm.models.repositories import PyPIRepository
 from pdm.models.requirements import parse_requirement
 from tests import FIXTURES
@@ -16,6 +17,27 @@ def pypi_repository(project) -> PyPIRepository:
         config_prefix="pypi", name="local", url=(FIXTURES / "artifacts").as_uri(), type="find_links"
     )
     return PyPIRepository([source], project.environment)
+
+
+def test_dependency_cache_is_scoped_to_configured_indexes(project, mocker):
+    prepare = mocker.patch.object(
+        PreparedCandidate,
+        "prepare_metadata",
+        side_effect=[MetadataDistribution("Requires-Dist: first\n"), MetadataDistribution("Requires-Dist: second\n")],
+    )
+
+    def dependencies(index):
+        source = RepositoryConfig(config_prefix="pypi", name="pypi", url=index)
+        repository = PyPIRepository([source], project.environment)
+        # Two indexes can point at the same file without a distinct referring page.
+        link = Link("https://files.example/demo-1.0.tar.gz")
+        candidate = Candidate(parse_requirement("demo"), version="1.0", link=link)
+        return [dep.key for dep in repository.get_dependencies(candidate)[0]]
+
+    assert dependencies("https://one.example/simple") == ["first"]
+    assert dependencies("https://two.example/simple") == ["second"]
+    assert dependencies("https://one.example/simple") == ["first"]
+    assert prepare.call_count == 2
 
 
 def test_find_candidates_looks_up_each_package_once(pypi_repository, mocker):

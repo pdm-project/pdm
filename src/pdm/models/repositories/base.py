@@ -66,7 +66,7 @@ class BaseRepository:
 
         self.sources = sources
         self.environment = environment
-        self._candidate_info_cache = environment.project.make_candidate_info_cache()
+        self._candidate_info_cache = environment.project.make_candidate_info_cache(sources)
         self._hash_cache = environment.project.make_hash_cache()
         self.has_warnings = False
         self.env_spec = environment.allow_all_spec if env_spec is None else env_spec

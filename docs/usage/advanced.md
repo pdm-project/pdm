@@ -156,6 +156,8 @@ cache these instead:
 - The PDM cache directory, shown by `pdm config cache_dir`. It holds the HTTP cache, package metadata, the wheels built from source distributions
   and the package hashes, which saves downloading and building them again in later jobs. Its location can be changed with the
   `PDM_CACHE_DIR` environment variable, which is useful when the CI platform only caches paths inside the project directory.
+  PDM caches dependency metadata per distribution file. Changing the project's `requires-python` value or the configured
+  package sources can cause PDM to fetch metadata again.
 - Optionally, the project's virtualenv (`.venv` by default). It must be keyed on the operating system, the architecture, the Python
   version and the content of `pdm.lock`, otherwise a stale environment may be restored.
 

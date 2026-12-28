@@ -4,6 +4,7 @@ import contextlib
 import dataclasses
 import hashlib
 import itertools
+import json
 import operator
 import os
 import re
@@ -966,12 +967,15 @@ class Project:
     def package_cache(self) -> PackageCache:
         return PackageCache(self.cache("packages"))
 
-    def make_candidate_info_cache(self) -> CandidateInfoCache:
+    def make_candidate_info_cache(self, sources: Sequence[RepositoryConfig] | None = None) -> CandidateInfoCache:
         from pdm.models.caches import CandidateInfoCache, EmptyCandidateInfoCache
 
-        python_hash = hashlib.sha1(str(self.environment.python_requires).encode()).hexdigest()
-        # v2 retains dependency extra markers on cached requirements.
-        file_name = f"package_meta_v2_{python_hash}.json"
+        # The referring page on a link need not identify the configured index.
+        if sources is None:
+            sources = self.sources
+        scope = (str(self.environment.python_requires), [(source.type, source.url) for source in sources])
+        scope_hash = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+        file_name = f"package_meta_v3_{scope_hash}.json"
         return (
             CandidateInfoCache(self.cache("metadata") / file_name)
             if self.core.state.enable_cache

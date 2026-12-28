@@ -73,26 +73,33 @@ class CandidateInfoCache(JSONFileCache[Candidate, CandidateInfo]):
     candidate -> (dependencies, requires_python, summary) mapping.
     """
 
-    @staticmethod
-    def get_url_part(link: Link) -> str:
-        import base64
+    def __contains__(self, obj: Candidate) -> bool:
+        return obj.link is not None and super().__contains__(obj)
 
-        from pdm.utils import url_without_fragments
-
-        url = url_without_fragments(link.split_auth()[1])
-        return base64.urlsafe_b64encode(url.encode()).decode()
+    def set(self, obj: Candidate, value: CandidateInfo) -> None:
+        # A reused pin may have no artifact until it is prepared.
+        if obj.link is not None:
+            super().set(obj, value)
 
     @classmethod
     def _get_key(cls, obj: Candidate) -> str:
-        # Name and version are set when dependencies are resolved,
-        # so use them for cache key. Local directories won't be cached.
-        if not obj.name or not obj.version:
-            raise KeyError("The package is missing a name or version")
-        extras = "[{}]".format(",".join(sorted(obj.req.extras))) if obj.req.extras else ""
-        version = obj.version
-        if obj.link is not None and not obj.req.is_named:
-            version = cls.get_url_part(obj.link)
-        return f"{obj.name}{extras}-{version}"
+        link = obj.link
+        if not obj.name or not obj.version or link is None:
+            raise KeyError("The package is missing a name, version or link")
+        # Include both URL fragments (hashes and subdirectories) and hashes
+        # supplied separately by the JSON API. URLs may contain credentials.
+        key = (
+            obj.name,
+            obj.version,
+            sorted(obj.req.extras or ()),
+            obj.req.is_named,
+            link.comes_from,
+            link.url,
+            link.hashes,
+            link.dist_info_metadata,
+            link.requires_python,
+        )
+        return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
 
 class HashCache:
