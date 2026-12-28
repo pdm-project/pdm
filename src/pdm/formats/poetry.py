@@ -302,7 +302,7 @@ class PoetryMetaConverter(MetaConverter):
     @convert_from()
     def dependencies(self, source: dict[str, Any]) -> list[str]:
         rv = []
-        value, extras = dict(source["dependencies"]), source.pop("extras", {})
+        value, extras = dict(source.pop("dependencies", {})), source.pop("extras", {})
         # Poetry matches extras members to dependencies by normalized name
         extra_members = {extra: {normalize_name(m) for m in members} for extra, members in extras.items()}
         for key, req_dict in value.items():
@@ -315,7 +315,6 @@ class PoetryMetaConverter(MetaConverter):
                                 self._data.setdefault("optional-dependencies", {}).setdefault(extra, []).append(req)
                     else:
                         rv.append(req)
-        del source["dependencies"]
         return make_array(rv, True)
 
     @convert_from("dev-dependencies")
