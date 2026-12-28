@@ -12,8 +12,6 @@ from typing import TYPE_CHECKING, Any
 from pdm import termui
 from pdm.cli.commands.venv.utils import get_venv_parent, get_venv_prefix
 from pdm.exceptions import PdmUsageError, ProjectError
-from pdm.models.venv import get_venv_python
-from pdm.project.interpreters import remember_python
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -84,20 +82,18 @@ class Backend(abc.ABC):
             raise VirtualenvCreateError(e) from None
 
     def _ensure_clean(self, location: Path, force: bool = False) -> None:
-        is_link = location.is_symlink()
-        if not is_link and (not location.exists() or (location.is_dir() and not any(location.iterdir()))):
-            return
-        if not force:
-            reason = "a symlink" if is_link else "not empty"
-            raise VirtualenvCreateError(
-                f"The location {location} is {reason}. "
-                "If you trust this environment, select it with 'pdm use <path>'. "
-                "Only pass --force to 'pdm venv create' if you intend to replace the environment."
-            )
-        if is_link:
+        if location.is_symlink():
+            if not force:
+                raise VirtualenvCreateError(f"The location {location} is a symlink, add --force to replace it.")
             self.project.core.ui.info(f"Removing existing symlink {location}", verbosity=termui.Verbosity.DETAIL)
             location.unlink()
             return
+        if not location.exists():
+            return
+        if location.is_dir() and not any(location.iterdir()):
+            return
+        if not force:
+            raise VirtualenvCreateError(f"The location {location} is not empty, add --force to overwrite it.")
         if location.is_file():
             self.project.core.ui.info(f"Removing existing file {location}", verbosity=termui.Verbosity.DETAIL)
             location.unlink()
@@ -141,7 +137,6 @@ class Backend(abc.ABC):
             )
         self._ensure_clean(location, force)
         self.perform_create(location, args, prompt=prompt)
-        remember_python(self.project.root, get_venv_python(location))
         return location
 
     @abc.abstractmethod

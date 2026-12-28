@@ -21,9 +21,7 @@ pdm init
 ## Choose a Python interpreter
 
 At first, you need to choose a Python interpreter from a list of Python versions installed on your machine. The interpreter path
-will be stored in `.pdm-python`. PDM reuses an absolute path from this file only if it has a matching record in your local PDM data directory for this project.
-If you move the project, replace the interpreter, or upgrade from a version without these records, you may need to select a trusted interpreter again with [`pdm use /path/to/python`](../reference/cli.md#use).
-See [virtualenv auto-detection](venv.md#virtualenv-auto-detection) for how this affects existing environments.
+will be stored in `.pdm-python` and used by subsequent commands. PDM ignores relative paths in this file. You can also change it later with [`pdm use`](../reference/cli.md#use).
 
 Alternatively, you can specify the Python interpreter path via `PDM_PYTHON` environment variable. When it is set, the path saved in `.pdm-python` will be ignored.
 

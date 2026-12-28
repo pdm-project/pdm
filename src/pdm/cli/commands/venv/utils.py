@@ -10,7 +10,6 @@ from findpython import BaseProvider, PythonVersion
 
 from pdm.exceptions import PdmUsageError
 from pdm.models.venv import VirtualEnv
-from pdm.project.interpreters import is_trusted_python
 
 if TYPE_CHECKING:
     import sys
@@ -72,13 +71,6 @@ def iter_venvs(project: Project) -> Iterable[tuple[str, VirtualEnv]]:
             yield ident, venv
 
 
-def iter_trusted_venvs(project: Project) -> Iterable[VirtualEnv]:
-    """Filter before either PDM or findpython probes an interpreter."""
-    for _, venv in iter_venvs(project):
-        if is_trusted_python(project.root, venv.interpreter):
-            yield venv
-
-
 def iter_central_venvs(project: Project) -> Iterable[tuple[str, Path]]:
     """Return an iterable of all managed venvs and their paths."""
     venv_parent = get_venv_parent(project)
@@ -98,7 +90,7 @@ class VenvProvider(BaseProvider):
         return None
 
     def find_pythons(self) -> Iterable[PythonVersion]:
-        for venv in iter_trusted_venvs(self.project):
+        for _, venv in iter_venvs(self.project):
             yield PythonVersion(venv.interpreter, _interpreter=venv.interpreter, keep_symlink=True)
 
 

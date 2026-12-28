@@ -365,8 +365,7 @@ def remove_pep582_path_from_pythonpath(pythonpath: str) -> str:
 
 
 @pytest.fixture
-def core(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Core]:
-    monkeypatch.setattr("pdm.project.interpreters.TRUST_ROOT", tmp_path_factory.getbasetemp() / "trusted-interpreters")
+def core() -> Iterator[Core]:
     old_config_map = Config._config_map.copy()
     # Turn off use_venv by default, for testing
     Config._config_map["python.use_venv"].default = False

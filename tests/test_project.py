@@ -16,7 +16,6 @@ from pdm.exceptions import PDMDeprecationWarning, PdmException, PdmUsageError, P
 from pdm.models.requirements import parse_requirement
 from pdm.models.specifiers import PySpecSet
 from pdm.models.venv import get_venv_python
-from pdm.project.interpreters import remember_python
 from pdm.project.lockfile import PDMLock, PyLock
 from pdm.project.project_file import PyProject
 from pdm.utils import atomic_open_for_write, cd, is_path_relative_to, parse_version
@@ -379,7 +378,6 @@ def test_project_use_venv(project):
     scripts = "Scripts" if os.name == "nt" else "bin"
     suffix = ".exe" if os.name == "nt" else ""
     venv.create(project.root / "venv", symlinks=True)
-    remember_python(project.root, get_venv_python(project.root / "venv"))
 
     project.project_config["python.use_venv"] = True
     env = project.environment
@@ -396,20 +394,17 @@ def test_project_packages_path(project):
         assert packages_path.name == version
 
 
-def test_project_auto_detect_copied_venv(project, mocker):
-    root = project.root / ".venv"
-    venv.create(root, symlinks=False)
-    python = get_venv_python(root)
-    project.project_config["python.use_venv"] = True
-    project._saved_python = python.as_posix()
+def test_project_auto_detect_venv(project):
+    venv.create(project.root / "test_venv")
 
-    # Some Python distributions require shared libraries next to the executable.
-    # Test selection independently of whether this host can start a copied binary.
-    mocker.patch("pdm.models.python.PythonInfo.valid", True)
-    mocker.patch("pdm.models.python.PythonInfo.version", parse_version("3.11"))
-    assert project.resolve_interpreter().path == python
-    project._saved_python = None
-    assert project.resolve_interpreter().path == python
+    scripts = "Scripts" if os.name == "nt" else "bin"
+    suffix = ".exe" if os.name == "nt" else ""
+
+    project.project_config["python.use_venv"] = True
+    project._python = None
+    project._saved_python = (project.root / "test_venv" / scripts / f"python{suffix}").as_posix()
+
+    assert not project.environment.is_local
 
 
 @pytest.mark.parametrize("path", ["python", "./bin/python", "../python", "~/.venv/bin/python", ""])
@@ -418,140 +413,13 @@ def test_saved_python_ignores_non_absolute_paths(project, path):
     assert project._saved_python is None
 
 
-def test_saved_python_requires_local_approval(project, monkeypatch):
-    path = project.root / "python"
-    path.touch()
+def test_saved_python_accepts_absolute_path(project, monkeypatch):
+    path = (project.root / ".venv" / "bin" / "python").as_posix()
     (project.root / ".pdm-python").write_text(f"{path}\n", encoding="utf-8")
-    assert project._saved_python is None
-    project._saved_python = path.as_posix()
-    assert project._saved_python == path.as_posix()
+    assert project._saved_python == path
 
     monkeypatch.setenv("PDM_PYTHON", "custom-python")
     assert project._saved_python == "custom-python"
-
-
-def test_interpreter_approval_is_local_to_project(project, monkeypatch):
-    path = project._saved_python
-    assert path
-    other = project.root / "another"
-    other.mkdir()
-    (other / ".pdm-python").write_text(path)
-    assert project.core.create_project(other, global_config=project.global_config.config_file)._saved_python is None
-
-    # Project files must never serve as the local approval store.
-    state = project.root / "state"
-    monkeypatch.setattr("pdm.project.interpreters.TRUST_ROOT", state)
-    project._saved_python = path
-    assert not state.exists()
-    assert project._saved_python is None
-
-
-@pytest.mark.parametrize("dirname", [".venv", "venv", "env"])
-@pytest.mark.parametrize("symlink", [False, True])
-def test_unapproved_venv_is_never_probed(project, mocker, dirname, symlink):
-    from pdm.cli.commands.venv.utils import VenvProvider
-
-    project.project_config["python.use_venv"] = True
-    project._saved_python = None
-    root = project.root / dirname
-    python = get_venv_python(root)
-    python.parent.mkdir(parents=True)
-    (root / "pyvenv.cfg").write_text(f"home = {Path(sys.executable).parent}\n")
-    if symlink:
-        try:
-            python.symlink_to(sys.executable)
-        except OSError as e:
-            pytest.skip(f"symlink is not supported: {e}")
-    else:
-        python.touch()
-    probe = mocker.patch("pdm.models.python.PythonInfo.from_path", side_effect=AssertionError("unexpected probe"))
-    create = mocker.patch.object(project, "_create_virtualenv", side_effect=ProjectError("no trusted venv"))
-
-    with pytest.raises(ProjectError, match="no trusted venv"):
-        project.resolve_interpreter()
-    create.assert_called_once()
-    probe.assert_not_called()
-    assert list(VenvProvider(project).find_pythons()) == []
-    assert project._saved_python is None
-
-
-@pytest.mark.parametrize("value", ["python", "alias", "sub/../python", "/proc/self/cwd/python", "//host/share/python"])
-def test_unapproved_saved_python_is_never_probed(project, mocker, value):
-    from pdm.models.python import PythonInfo
-
-    (project.root / "python").touch()
-    (project.root / "sub").mkdir()
-    if value == "alias":
-        try:
-            (project.root / value).symlink_to(sys.executable)
-        except OSError as e:
-            pytest.skip(f"symlink is not supported: {e}")
-    (project.root / ".pdm-python").write_text(str(project.root / value))
-    fallback = PythonInfo.from_path(sys.executable)
-    mocker.patch.object(project, "iter_interpreters", return_value=[fallback])
-    probe = mocker.patch.object(PythonInfo, "from_path", side_effect=AssertionError("unexpected probe"))
-
-    assert project.resolve_interpreter() is fallback
-    probe.assert_not_called()
-
-
-def test_explicit_venv_selection_survives_restart(project, pdm):
-    root = project.root / ".venv"
-    venv.create(root, symlinks=True)
-    python = get_venv_python(root)
-    project.project_config["python.use_venv"] = True
-    pdm(["use", "--venv", "in-project"], obj=project, strict=True)
-
-    reopened = project.core.create_project(project.root, global_config=project.global_config.config_file)
-    assert reopened._saved_python == python.as_posix()
-    assert reopened.resolve_interpreter().path == python
-    reopened._saved_python = None
-    assert reopened.resolve_interpreter().path == python
-
-
-@pytest.mark.parametrize("change", ["replace", "redirect", "config"])
-def test_interpreter_approval_expires_on_change(project, change):
-    from pdm.cli.commands.venv.utils import VenvProvider
-
-    root = project.root / ".venv"
-    python = get_venv_python(root)
-    python.parent.mkdir(parents=True)
-    python.touch()
-    project._saved_python = python.as_posix()
-    assert project._saved_python
-    if change == "config":
-        (root / "pyvenv.cfg").write_text("home = changed")
-    elif change == "redirect":
-        python.unlink()
-        try:
-            python.symlink_to(sys.executable)
-        except OSError as e:
-            pytest.skip(f"symlink is not supported: {e}")
-    else:
-        python.write_bytes(b"changed")
-    assert project._saved_python is None
-    assert list(VenvProvider(project).find_pythons()) == []
-
-
-@pytest.mark.parametrize("symlink", [False, True])
-def test_automatic_creation_preserves_existing_venv(project, symlink):
-    project._saved_python = None
-    project.project_config["python.use_venv"] = True
-    root = project.root / ".venv"
-    if symlink:
-        try:
-            root.symlink_to(project.root / "target", target_is_directory=True)
-        except OSError as e:
-            pytest.skip(f"symlink is not supported: {e}")
-        (project.root / "target").mkdir()
-    python = get_venv_python(root)
-    python.parent.mkdir(parents=True, exist_ok=True)
-    python.write_bytes(b"original")
-
-    with pytest.raises(ProjectError, match="pdm use"):
-        project.resolve_interpreter()
-    assert root.is_symlink() is symlink
-    assert python.read_bytes() == b"original"
 
 
 @pytest.mark.path
@@ -561,10 +429,8 @@ def test_ignore_saved_python(project, monkeypatch):
     scripts = "Scripts" if os.name == "nt" else "bin"
     suffix = ".exe" if os.name == "nt" else ""
     venv.create(project.root / "venv", symlinks=True)
-    remember_python(project.root, get_venv_python(project.root / "venv"))
-    saved = Path(project._saved_python)
     monkeypatch.setenv("PDM_IGNORE_SAVED_PYTHON", "1")
-    assert project.python.executable != saved
+    assert project.python.executable != project._saved_python
     assert project.python.executable == project.root / "venv" / scripts / f"python{suffix}"
 
 

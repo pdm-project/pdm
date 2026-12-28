@@ -1,1 +1,0 @@
-Require a user-local record before probing interpreters from `.pdm-python` or automatically discovered virtual environments. Select an existing environment you trust with `pdm use /path/to/venv`. Automatic creation now preserves existing environments.

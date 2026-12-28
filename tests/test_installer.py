@@ -18,7 +18,6 @@ from pdm.installers import InstallManager
 from pdm.models.cached_package import CachedPackage
 from pdm.models.candidates import Candidate
 from pdm.models.requirements import parse_requirement
-from pdm.models.venv import get_venv_python
 from pdm.project.core import Project
 from tests import FIXTURES
 
@@ -45,7 +44,6 @@ def _prepare_project_for_env(project: Project, env_cls: type[BaseEnvironment]):
     project._python = None
     if env_cls is PythonEnvironment:
         venv.create(project.root / ".venv", symlinks=True)
-        project._saved_python = get_venv_python(project.root / ".venv").as_posix()
         project.project_config["python.use_venv"] = True
 
 
