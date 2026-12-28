@@ -174,6 +174,7 @@ class Command(BaseCommand):
             project.environment.spec,
             None if not (include or exclude) else selected_keys,
             include_sub=SUBDEP_GROUP_LABEL in selected_groups,
+            direct=selected_keys,
         )
 
         # Process as a graph or list.

@@ -8,7 +8,7 @@ import os
 import re
 import sys
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Mapping, MutableMapping
+from collections.abc import Callable, Collection, Iterable, Mapping, MutableMapping
 from fnmatch import fnmatch
 from gettext import gettext as _
 from json import dumps
@@ -192,13 +192,20 @@ class PackageNode:
         return f"<Package {self.name}=={self.version}>"
 
 
+IterNodes = Callable[[PackageNode], Iterable["PackageNode | None"]]
+
+
 def build_dependency_graph(
     working_set: Mapping[str, im.Distribution],
     env_spec: EnvSpec,
     selected: set[str] | None = None,
     include_sub: bool = True,
+    direct: Collection[str] = (),
 ) -> DirectedGraph:
-    """Build a dependency graph from locked result."""
+    """Build a dependency graph from locked result.
+
+    Of packages that depend on each other, one in `direct` is the first choice for the top level.
+    """
     graph: DirectedGraph[PackageNode | None] = DirectedGraph()
     graph.add(None)  # sentinel parent of top nodes.
     node_with_extras: set[str] = set()
@@ -244,15 +251,48 @@ def build_dependency_graph(
             k = selected_map[name]
         add_package(k, dist)
     for node in list(graph):
-        if node is not None and not list(graph.iter_parents(node)):
-            # Top requirements
-            if node.name in node_with_extras:
-                # Already included in package[extra], no need to keep the top level
-                # non-extra package.
-                graph.remove(node)
-            else:
-                graph.connect(None, node)
+        if node is not None and not list(graph.iter_parents(node)) and node.name in node_with_extras:
+            # Already included in package[extra], no need to keep the top level
+            # non-extra package.
+            graph.remove(node)
+    direct_names = {key.split("[")[0] for key in direct}
+    nodes = sorted(filter(None, graph), key=lambda n: (n.name.split("[")[0] not in direct_names, n.name))
+    for node in find_top_packages(nodes, graph.iter_children, graph.iter_parents):
+        graph.connect(None, node)
     return graph
+
+
+def find_reachable(packages: Iterable[PackageNode], iter_next: IterNodes) -> set[PackageNode]:
+    """Find all packages that the given ones lead to, including themselves."""
+    seen = set(packages)
+    to_check = list(seen)
+    while to_check:
+        for node in iter_next(to_check.pop()):
+            if node and node not in seen:
+                seen.add(node)
+                to_check.append(node)
+    return seen
+
+
+def find_top_packages(
+    packages: Iterable[PackageNode], iter_next: IterNodes, iter_previous: IterNodes
+) -> list[PackageNode]:
+    """Find the packages that no other package leads to.
+
+    Packages that depend on each other all lead to each other. If nothing else leads to them,
+    the first one is taken, so that they are not left out.
+    """
+    packages = list(packages)
+    top_packages = [p for p in packages if not any(iter_previous(p))]
+    seen = find_reachable(top_packages, iter_next)
+    for package in packages:
+        if package in seen:
+            continue
+        reachable = find_reachable([package], iter_next)
+        if find_reachable([package], iter_previous) <= reachable:
+            top_packages.append(package)
+            seen |= reachable
+    return top_packages
 
 
 def specifier_from_requirement(requirement: Requirement) -> str:
@@ -390,10 +430,10 @@ def _format_reverse_dependency_graph(
     """Format reverse dependency graph for output."""
 
     root = Tree("Dependencies", hide_root=True)
+    all_packages = sorted(filter(None, graph), key=lambda p: p.name)
     leaf_nodes = {
         find_package_to_add(node, patterns, graph.iter_parents)
-        for node in graph
-        if not list(graph.iter_children(node)) and node
+        for node in find_top_packages(all_packages, graph.iter_parents, graph.iter_children)
     }
     for package in sorted((node for node in leaf_nodes if node), key=lambda p: p.name):
         if not package:
@@ -478,7 +518,9 @@ def build_dependency_json_tree(
 ) -> list[dict]:
     top_level_packages: Iterable[PackageNode | None]
     if reverse:
-        top_level_packages = filter(lambda n: not list(graph.iter_children(n)), graph)  # leaf nodes
+        all_packages = sorted(filter(None, graph), key=lambda p: p.name)
+        # leaf nodes
+        top_level_packages = find_top_packages(all_packages, graph.iter_parents, graph.iter_children)
         build_dependency_json_subtree: Callable = build_reverse_dependency_json_subtree
     else:
         top_level_packages = graph.iter_children(None)  # root nodes
