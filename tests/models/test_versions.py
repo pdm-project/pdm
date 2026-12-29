@@ -57,6 +57,13 @@ def test_version_comparison():
     assert Version("3.10.0a9") < Version("3.10.0a12")
     assert Version("3.10.0a12") < Version("3.10.0b1")
     assert Version("3.7.*") < Version("3.7.1b")
+    # Missing trailing parts are zeros, also before a prerelease suffix
+    assert Version("3.9") == Version("3.9.0")
+    assert hash(Version("3.9")) == hash(Version("3.9.0"))
+    assert not Version("3.9") < Version("3.9.0")
+    assert not Version("3.9") > Version("3.9.0")
+    assert Version("3.9a1") == Version("3.9.0a1")
+    assert Version("3.9") < Version("3.9.1")
 
 
 def test_version_is_wildcard():
