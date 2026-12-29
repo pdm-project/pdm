@@ -117,17 +117,24 @@ class Version:
     def __repr__(self) -> str:
         return f"<Version({self})>"
 
+    def _canonical(self) -> tuple[VersionBit, ...]:
+        # Missing trailing parts are zeros: 3.9 and 3.9.0 are the same
+        # Python version. Wildcards keep their length, as 3.* is a range.
+        if "*" in self._version:
+            return self._version
+        return self._version + (0,) * max(0, 3 - len(self._version))
+
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Version):
             return NotImplemented
-        return self._version == other._version and self.pre == other.pre
+        return self._canonical() == other._canonical() and self.pre == other.pre
 
     def __lt__(self, other: Any) -> bool:
         if not isinstance(other, Version):
             return NotImplemented
 
         def comp_key(version: Version) -> list[float]:
-            ret: list[float] = [-1 if v == "*" else v for v in version._version]
+            ret: list[float] = [-1 if v == "*" else v for v in version._canonical()]
             if version.pre:
                 # Get the ascii value of first character, a < b < r[c]
                 ret += [ord(version.pre[0][0]), version.pre[1]]
@@ -167,7 +174,7 @@ class Version:
         self._version = tuple(version)
 
     def __hash__(self) -> int:
-        return hash((self._version, self.pre))
+        return hash((self._canonical(), self.pre))
 
     @property
     def is_py2(self) -> bool:
