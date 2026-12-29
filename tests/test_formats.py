@@ -706,6 +706,18 @@ def test_convert_poetry(project):
     assert build["excludes"] == ["my_package/excluded.py"]
 
 
+def test_convert_poetry_without_dependencies_table(project):
+    pyproject = project.root / "pyproject.toml"
+    pyproject.write_text(
+        '[tool.poetry]\nname = "demo"\nversion = "0.1.0"\ndescription = ""\nauthors = ["A <a@b.c>"]\n',
+        encoding="utf-8",
+    )
+    result, _ = poetry.convert(project, pyproject, ns())
+
+    assert result["name"] == "demo"
+    assert list(result["dependencies"]) == []
+
+
 @pytest.mark.parametrize(
     "constraint,expected",
     [
