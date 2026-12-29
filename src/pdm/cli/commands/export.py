@@ -9,6 +9,7 @@ import tomlkit
 from pdm.cli.commands.base import BaseCommand
 from pdm.cli.filters import GroupSelection
 from pdm.cli.options import groups_group, lockfile_option
+from pdm.environments import BareEnvironment
 from pdm.exceptions import PdmUsageError
 from pdm.formats import FORMATS
 from pdm.formats.pylock import PyLockConverter
@@ -70,7 +71,7 @@ class Command(BaseCommand):
 
         selection = GroupSelection.from_options(project, options)
         if options.format == "pylock":
-            locked_repository = project.get_locked_repository()
+            locked_repository = project.get_locked_repository(environment=BareEnvironment(project))
             if options.self or options.editable_self:
                 locked_repository.add_package(
                     Package(project.make_self_candidate(editable=options.editable_self), [], "")
@@ -94,11 +95,9 @@ class Command(BaseCommand):
                     "Can't export a lock file without environment markers, please re-generate the lock file with `inherit_metadata` strategy."
                 )
             groups = set(selection)
+            locked_repository = project.get_locked_repository(environment=BareEnvironment(project))
             candidates = sorted(
-                (
-                    entry.candidate
-                    for entry in project.get_locked_repository().evaluate_candidates(groups, evaluate_markers=False)
-                ),
+                (entry.candidate for entry in locked_repository.evaluate_candidates(groups, evaluate_markers=False)),
                 key=lambda c: not c.req.extras,
             )
             packages = []

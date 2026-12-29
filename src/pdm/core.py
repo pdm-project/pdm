@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from pdm.project.config import ConfigItem
 
 COMMANDS_MODULE_PATH = importlib.import_module("pdm.cli.commands").__path__
+READ_ONLY_ENV_COMMANDS = frozenset({"export", "info", "list", "outdated", "search", "show"})
 WORKSPACE_ROOT_ONLY_COMMANDS = frozenset({"info", "install", "lock", "outdated", "sync"})
 # Exclude host management and publishing: a project must not choose the
 # upload destination for credentials supplied by the user.
@@ -322,7 +323,15 @@ class Core:
             options = self.parser.parse_args(args)
 
         try:
-            self.handle(project, options)
+            command = getattr(options, "command", None)
+            name = command.name if command is not None else None
+            read_only = (
+                name in READ_ONLY_ENV_COMMANDS
+                or (name == "lock" and options.check)
+                or getattr(options, "dry_run", False)
+            )
+            with project.read_only_environment() if read_only else contextlib.nullcontext():
+                self.handle(project, options)
         except Exception:
             etype, err, traceback = sys.exc_info()
             should_show_tb = not isinstance(err, PdmUsageError) or self.ui.verbosity > termui.Verbosity.DETAIL

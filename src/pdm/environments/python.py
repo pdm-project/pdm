@@ -65,3 +65,10 @@ class PythonEnvironment(BaseEnvironment):
         if self.prefix is None and venv is not None and venv.include_system_site_packages:
             shared_paths.extend(venv.base_paths)
         return WorkingSet(paths, shared_paths=list(dict.fromkeys(shared_paths)))
+
+
+class EmptyEnvironment(PythonEnvironment):
+    """Use a compatible interpreter for markers without exposing its installed packages."""
+
+    def get_working_set(self) -> WorkingSet:
+        return WorkingSet([])

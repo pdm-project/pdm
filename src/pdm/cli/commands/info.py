@@ -6,6 +6,7 @@ from rich import print_json
 from pdm.cli.commands.base import BaseCommand
 from pdm.cli.options import ArgumentGroup, venv_option
 from pdm.cli.utils import check_project_file
+from pdm.environments.python import EmptyEnvironment
 from pdm.project import Project
 
 
@@ -29,19 +30,21 @@ class Command(BaseCommand):
 
     def handle(self, project: Project, options: argparse.Namespace) -> None:
         check_project_file(project)
+        if options.where:
+            project.core.ui.echo(str(project.root))
+            return
+
         interpreter = project.environment.interpreter
         packages_path = ""
         if project.environment.is_local:
             packages_path = project.environment.packages_path  # type: ignore[attr-defined]
-        else:
+        elif not isinstance(project.environment, EmptyEnvironment):
             # For virtual environments and other non-local environments,
             # show the site-packages path (purelib is the standard location)
             paths = project.environment.get_paths()
             packages_path = paths.get("purelib", "")
         if options.python:
             project.core.ui.echo(str(interpreter.executable))
-        elif options.where:
-            project.core.ui.echo(str(project.root))
         elif options.packages:
             project.core.ui.echo(str(packages_path))
         elif options.env:
