@@ -204,6 +204,14 @@ def test_expand_env_vars(given, expected, monkeypatch):
             "https://${FOOBAR}@example.org/path?arg=1",
             "https://@example.org/path?arg=1",
         ),
+        (
+            "https://user@example.com:${BAR}@example.org/path?arg=1",
+            "https://user@example.com:p%40ssword@example.org/path?arg=1",
+        ),
+        (
+            "https://${FOO}@example.com:${BAR}@example.org/path?arg=1",
+            "https://token%3Aoidc%2F1@example.com:p%40ssword@example.org/path?arg=1",
+        ),
     ],
 )
 def test_expand_env_vars_in_auth(given, expected, monkeypatch):
