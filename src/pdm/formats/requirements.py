@@ -68,6 +68,7 @@ class RequirementParser:
         parser.add_argument("-r", "--requirement")
         self._parser = parser
         self._session = session
+        self._active_files: set[str] = set()
 
     def _clean_line(self, line: str) -> str:
         """Strip the surrounding whitespaces and comment from the line"""
@@ -131,16 +132,25 @@ class RequirementParser:
 
     def parse_file(self, filename_or_url: str) -> None:
         parsed = urllib.parse.urlparse(filename_or_url)
-        if parsed.scheme in ("http", "https", "file"):
-            resp = self._session.get(filename_or_url)
-            if resp.is_error:  # pragma: no cover
-                raise PdmException(
-                    f"Failed to fetch {filename_or_url}: ({resp.status_code} - {resp.reason_phrase}) {resp.text}"
-                )
-            return self.parse_lines(resp.text.splitlines(), filename_or_url)
-        # pip accepts a requirements file that starts with a UTF-8 BOM, e.g. one saved by Notepad.
-        with open(filename_or_url, encoding="utf-8-sig") as f:
-            self.parse_lines(f, filename_or_url)
+        is_url = parsed.scheme in ("http", "https", "file")
+        key = parsed._replace(fragment="").geturl() if is_url else str(Path(filename_or_url).resolve())
+        if key in self._active_files:
+            raise PdmUsageError(f"Circular requirements include: {parsed.path if is_url else filename_or_url}")
+        self._active_files.add(key)
+        try:
+            if is_url:
+                resp = self._session.get(filename_or_url)
+                if resp.is_error:  # pragma: no cover
+                    raise PdmException(
+                        f"Failed to fetch {filename_or_url}: ({resp.status_code} - {resp.reason_phrase}) {resp.text}"
+                    )
+                self.parse_lines(resp.text.splitlines(), filename_or_url)
+            else:
+                # pip accepts a requirements file that starts with a UTF-8 BOM, e.g. one saved by Notepad.
+                with open(filename_or_url, encoding="utf-8-sig") as f:
+                    self.parse_lines(f, filename_or_url)
+        finally:
+            self._active_files.remove(key)
 
 
 def check_fingerprint(project: Project, filename: PathLike) -> bool:

@@ -1818,3 +1818,49 @@ def test_import_requirements_strips_tab_option_after_url_with_apostrophe(project
     req_file.write_text(req + "\t--hash=sha256:" + "a" * 64 + "\n", encoding="utf-8")
     result, _ = requirements.convert(project, str(req_file), ns())
     assert result["dependencies"] == [req]
+
+
+@pytest.mark.parametrize("indirect", [False, True])
+def test_requirements_reject_recursive_includes(tmp_path, indirect):
+    root = tmp_path / "requirements.txt"
+    nested = tmp_path / "nested.txt"
+    root.write_text("-r nested.txt\n" if indirect else "-r ./requirements.txt\n", encoding="utf-8")
+    nested.write_text("-r requirements.txt\n", encoding="utf-8")
+    parser = requirements.RequirementParser(None)
+
+    with pytest.raises(PdmUsageError, match="Circular requirements include"):
+        parser.parse_file(str(root))
+
+    # The active chain is cleared even after an unsuccessful import.
+    root.write_text("idna==3.0\n", encoding="utf-8")
+    parser.parse_file(str(root))
+    assert [req.as_line() for req in parser.requirements] == ["idna==3.0"]
+
+
+def test_requirements_allow_repeated_nonrecursive_include(tmp_path):
+    root = tmp_path / "requirements.txt"
+    nested = tmp_path / "nested.txt"
+    root.write_text("-r nested.txt\n-r ./nested.txt\n", encoding="utf-8")
+    nested.write_text("idna==3.0\n", encoding="utf-8")
+    parser = requirements.RequirementParser(None)
+    parser.parse_file(str(root))
+    assert [req.as_line() for req in parser.requirements] == ["idna==3.0", "idna==3.0"]
+
+
+def test_remote_requirements_reject_recursive_includes(mocker):
+    url = "https://example.com/base/requirements.txt"
+    session = mocker.Mock()
+    session.get.return_value = mocker.Mock(is_error=False, text="-r ./requirements.txt")
+    parser = requirements.RequirementParser(session)
+
+    with pytest.raises(PdmUsageError, match="Circular requirements include"):
+        parser.parse_file(url)
+    session.get.assert_called_once_with(url)
+
+
+def test_import_requirements_cycle_reports_usage_error(project, pdm):
+    req_file = project.root / "requirements.txt"
+    req_file.write_text("-r requirements.txt\n", encoding="utf-8")
+    result = pdm(["import", "-f", "requirements", str(req_file)], obj=project)
+    assert result.exit_code != 0
+    assert "Circular requirements include" in result.stderr
