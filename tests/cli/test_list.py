@@ -112,6 +112,21 @@ def test_list_dependency_graph_with_circular_reverse(project, pdm, repository):
     assert expected in result.outputs
 
 
+@pytest.mark.usefixtures("working_set")
+@pytest.mark.parametrize("args", [(), ("--reverse",), ("--json",), ("--reverse", "--json")])
+def test_list_dependency_graph_with_circular_and_unmatched_pattern(project, pdm, repository, args):
+    repository.add_candidate("foo", "0.1.0")
+    repository.add_candidate("foo-bar", "0.1.0")
+    repository.add_candidate("baz", "0.1.0")
+    repository.add_dependencies("foo", "0.1.0", ["foo-bar"])
+    repository.add_dependencies("foo-bar", "0.1.0", ["foo", "baz"])
+    repository.add_dependencies("baz", "0.1.0", [])
+    pdm(["add", "foo"], obj=project, strict=True)
+
+    result = pdm(["list", "--tree", *args, "unknown"], obj=project, strict=True)
+    assert "foo" not in result.stdout
+
+
 def test_list_reverse_without_graph_flag(project, pdm):
     # results in PDMUsageError since --reverse needs --tree
     result = pdm(["list", "--reverse"], obj=project)
