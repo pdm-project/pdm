@@ -13,10 +13,6 @@ Compared to [PEP 582](https://www.python.org/dev/peps/pep-0582/), virtual enviro
 
 By default, PDM prefers to use the virtualenv layout as other package managers do. When you run `pdm install` the first time on a new PDM-managed project, whose Python interpreter is not decided yet, PDM will create a virtualenv in `<project_root>/.venv`, and install dependencies into it. In the interactive session of `pdm init`, PDM will also ask to create a virtualenv for you.
 
-Commands that inspect a project (`info`, `list`, `show`, `outdated`, `search`, `export`, and `lock --check`) and commands run with `--dry-run` leave the project's virtual environments and `.pdm-python` unchanged.
-If no environment is available, `pdm info --python` reports a compatible local interpreter, `pdm info --packages` prints an empty path, and `pdm list` shows no installed packages.
-Use `pdm info --where` to print the project root without looking up Python.
-
 You can choose the backend used by PDM to create a virtualenv. Currently it supports three backends:
 
 - [`virtualenv`](https://virtualenv.pypa.io/)(default)
