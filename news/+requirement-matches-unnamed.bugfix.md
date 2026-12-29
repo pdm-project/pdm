@@ -1,1 +1,0 @@
-Fix `Requirement.matches()` so unnamed URL, VCS, and file requirements do not match unrelated entries when both keys are `None` or differ by subdirectory, preventing `pdm add` from overwriting and `pdm remove` from deleting other unnamed dependencies.

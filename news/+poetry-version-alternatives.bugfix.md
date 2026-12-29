@@ -1,1 +1,0 @@
-Support `||` and `|` in the version constraints of dependencies when importing a Poetry project, and `|` in its `python` constraint. Versions that cannot be written as one specifier are reported with a clear message.
