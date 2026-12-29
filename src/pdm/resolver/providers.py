@@ -7,7 +7,7 @@ import os
 from collections import defaultdict
 from collections.abc import Callable, Collection
 from functools import cached_property, reduce
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from packaging.specifiers import InvalidSpecifier
 from packaging.version import InvalidVersion
@@ -76,6 +76,7 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
         self.locked_repository = locked_repository
         self._conflict_counts: defaultdict[str, int] = defaultdict(int)
         self._conflict_promoted: set[str] = set()
+        self._found_candidates: dict[tuple[Any, ...], tuple[Requirement, Sequence[Candidate]]] = {}
 
     def requirement_preference(self, requirement: Requirement) -> Comparable:
         """Return the preference of a requirement to find candidates.
@@ -262,7 +263,28 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
         environments = get_environments(requirement)
         return environments & get_environments(by) == environments
 
-    def _find_candidates(self, requirement: Requirement) -> Iterable[Candidate]:
+    def _find_candidates(self, original: Requirement, requirement: Requirement) -> Iterable[Candidate]:
+        """Find the candidates of the requirement, and remember them for the next time.
+
+        When the resolver is backtracking, it adds the requirements of thousands of versions
+        that conflict with the same requirement, and looks for the candidates of it every time.
+
+        The requirement can be a new copy of the original one, see `_cover_python_ranges()`.
+        """
+        from unearth.utils import LazySequence
+
+        # The hash of a requirement doesn't include the specifier, so remember the object itself.
+        # It is stored along with the candidates to make sure the id is not taken by another one.
+        combined_from = tuple((r, r.requires_python) for r in requirement.combined_from)
+        cache_key = (id(original), requirement.requires_python, combined_from)
+        if cache_key in self._found_candidates:
+            return self._found_candidates[cache_key][1]
+        candidates = LazySequence(self._iter_candidates(requirement))
+        if candidates:
+            self._found_candidates[cache_key] = (original, candidates)
+        return candidates
+
+    def _iter_candidates(self, requirement: Requirement) -> Iterable[Candidate]:
         if not requirement.is_named and not isinstance(self.repository, LockedRepository):
             can = Candidate(requirement)
             if not can.name:
@@ -332,12 +354,12 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                 candidates = find_python_matches(identifier, requirements)
                 return (c for c in candidates if c not in incompat)
             elif identifier in self.overrides:
-                return iter(self._find_candidates(self.overrides[identifier]))
+                return iter(self._find_candidates(self.overrides[identifier], self.overrides[identifier]))
             else:
                 name, extras = strip_extras(identifier)
                 if name in self.overrides:
                     req = dataclasses.replace(self.overrides[name], extras=extras)
-                    return iter(self._find_candidates(req))
+                    return iter(self._iter_candidates(req))
             reqs = list(requirements[identifier])
             if not reqs:
                 return iter(())
@@ -353,7 +375,10 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                     for can in workspace_candidates
                     if can not in incompat and all(self.is_satisfied_by(r, can) for r in reqs)
                 )
-            candidates = self._find_candidates(self._cover_python_ranges(reqs[0], reqs))
+            requirement = self._cover_python_ranges(reqs[0], reqs)
+            # Copies share the prepared candidate and change its requirement, so foo[a] and foo[b]
+            # must not be copied from the same remembered candidates of foo.
+            candidates = self._iter_candidates(requirement) if extras else self._find_candidates(reqs[0], requirement)
             return (
                 # In some cases we will use candidates from the bare requirement,
                 # this will miss the extra dependencies if any. So we associate the original

@@ -237,6 +237,34 @@ def test_resolve_transitive_dependency_without_candidates(resolve, repository, m
     assert "missing" not in result
 
 
+@pytest.mark.parametrize("marker, lookups", [("", 1), ("; python_version >= '3'", 2)])
+def test_resolve_find_candidates_once_when_backtracking(resolve, repository, monkeypatch, marker, lookups):
+    from pdm.pytest import TestRepository
+
+    repository.add_candidate("bar", "1.0")
+    repository.add_candidate("bar", "2.0")
+    repository.add_candidate("foo", "0")
+    for i in range(1, 21):
+        repository.add_candidate("foo", str(i))
+        repository.add_dependencies("foo", str(i), ["bar>=2.0"])
+
+    found = []
+    original_find_candidates = TestRepository._find_candidates
+
+    def _find_candidates(self, req, minimal_version):
+        found.append(req.key)
+        return original_find_candidates(self, req, minimal_version)
+
+    monkeypatch.setattr(TestRepository, "_find_candidates", _find_candidates)
+
+    result = resolve([f"bar<2.0{marker}", "foo"])
+
+    assert result["foo"].version == "0"
+    assert result["bar"].version == "1.0"
+    # With a marker, the candidates are also looked up once for both requirements together.
+    assert found.count("bar") == lookups
+
+
 def test_resolve_direct_dependency_without_candidates(resolve):
     with pytest.raises(ResolutionImpossible):
         resolve(["nonexistent"])
