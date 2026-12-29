@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from dep_logic.markers import AnyMarker, BaseMarker, MarkerUnion
 
+from pdm.environments import BareEnvironment
 from pdm.exceptions import PdmException, RequirementError
 from pdm.models.markers import evaluate_marker_groups
 from pdm.models.requirements import (
@@ -469,6 +470,7 @@ def lock_inputs_match(project: Project, locked_inputs: object) -> bool:
             return False
 
     try:
-        return _all_specifiers_match(workspace_project, workspace_project.get_locked_repository())
+        repository = workspace_project.get_locked_repository(environment=BareEnvironment(workspace_project))
+        return _all_specifiers_match(workspace_project, repository)
     except (PdmException, TypeError, ValueError):
         return False

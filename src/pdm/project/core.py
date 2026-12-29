@@ -10,7 +10,7 @@ import os
 import re
 import shutil
 import sys
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from functools import cached_property, reduce
 from pathlib import Path
@@ -87,6 +87,7 @@ class Project:
         self._lockfile: Lockfile | None = None
         self._environment: BaseEnvironment | None = None
         self._python: PythonInfo | None = None
+        self.environment_read_only = False
         self._cache_dir: Path | None = None
         self.core = core
 
@@ -271,10 +272,26 @@ class Project:
     def name(self) -> str:
         return cast(str, self.pyproject.metadata.get("name"))
 
-    @property
-    def python(self) -> PythonInfo:
-        if not self._python:
-            python = self.resolve_interpreter()
+    @contextlib.contextmanager
+    def read_only_environment(self) -> Iterator[None]:
+        """Limit interpreter discovery to this invocation, including the shared workspace environment."""
+        python, environment = self._python, self._environment
+        previous = self.environment_read_only
+        self.environment_read_only = True
+        try:
+            workspace = self.workspace_project
+            with workspace.read_only_environment() if workspace else contextlib.nullcontext():
+                yield
+        finally:
+            self.environment_read_only = previous
+            self._python, self._environment = python, environment
+
+    def _get_project_python(self) -> PythonInfo | None:
+        """Cache only a project interpreter, leaving an uncreated virtualenv unselected."""
+        if self._python is None:
+            python = self._find_interpreter() if self.environment_read_only else self.resolve_interpreter()
+            if python is None:
+                return None
             if python.major < 3:
                 raise PdmUsageError(
                     "Python 2.7 has reached EOL and PDM no longer supports it. "
@@ -285,10 +302,17 @@ class Project:
             self._python = python
         return self._python
 
+    @property
+    def python(self) -> PythonInfo:
+        if self.environment_read_only and self._environment is not None:
+            return self._environment.interpreter
+        return self._get_project_python() or self._find_base_python()
+
     @python.setter
     def python(self, value: PythonInfo) -> None:
         self._python = value
-        self._saved_python = value.path.as_posix()
+        if not self.environment_read_only:
+            self._saved_python = value.path.as_posix()
 
     @property
     def _saved_python(self) -> str | None:
@@ -312,7 +336,26 @@ class Project:
             fp.write(value)
 
     def resolve_interpreter(self) -> PythonInfo:
-        """Get the Python interpreter path."""
+        """Find a project interpreter, creating a virtual environment only when needed."""
+        from pdm.models.venv import get_venv_python
+
+        python = self._find_interpreter()
+        if python is not None:
+            return python
+        if self.environment_read_only:
+            return self._find_base_python()
+
+        self.core.ui.warn(
+            f"Project requires a python version of {self.python_requires}, "
+            f"The virtualenv is being created for you as it cannot be matched to the right version."
+        )
+        self.core.ui.info("python.use_venv is on, creating a virtualenv for this project...")
+        venv_path = self._create_virtualenv()
+        self.python = PythonInfo.from_path(get_venv_python(venv_path))
+        return self.python
+
+    def _find_interpreter(self) -> PythonInfo | None:
+        """Return None when the project needs a new virtual environment."""
         from pdm.cli.commands.venv.utils import iter_venvs
         from pdm.models.venv import get_venv_python
 
@@ -340,7 +383,8 @@ class Project:
                 note(
                     "The saved Python interpreter doesn't match the project's requirement. Trying to find another one."
                 )
-            self._saved_python = None  # Clear the saved path if it doesn't match
+            if not self.environment_read_only:
+                self._saved_python = None  # Clear the saved path if it doesn't match
 
         if config.get("python.use_venv") and not self.is_global:
             # Resolve virtual environments from env-vars
@@ -364,29 +408,26 @@ class Project:
                     return python
 
             if not self.root.joinpath("__pypackages__").exists():
-                self.core.ui.warn(
-                    f"Project requires a python version of {self.python_requires}, "
-                    f"The virtualenv is being created for you as it cannot be matched to the right version."
-                )
-                note("python.use_venv is on, creating a virtualenv for this project...")
-                venv_path = self._create_virtualenv()
-                self.python = PythonInfo.from_path(get_venv_python(venv_path))
-                return self.python
+                return None
 
-        if self.root.joinpath("__pypackages__").exists() or not config["python.use_venv"] or self.is_global:
-            for py_version in self.iter_interpreters(
-                filter_func=match_version, respect_version_file=config["python.use_python_version"]
-            ):
-                note("[success]__pypackages__[/] is detected, using the PEP 582 mode")
-                self.python = py_version
-                return py_version
+        python = self._find_base_python()
+        note("[success]__pypackages__[/] is detected, using the PEP 582 mode")
+        self.python = python
+        return python
 
+    def _find_base_python(self) -> PythonInfo:
+        for python in self.iter_interpreters(
+            search_venv=False if self.environment_read_only else None,
+            filter_func=lambda py: py.valid and self.python_requires.contains(py.version, True),
+            respect_version_file=self.config["python.use_python_version"],
+        ):
+            return python
         raise NoPythonVersion(f"No Python that satisfies {self.python_requires} is found on the system.")
 
     def get_environment(self) -> BaseEnvironment:
+        """Get the environment selected by this project."""
         from pdm.environments import PythonEnvironment, PythonLocalEnvironment
-
-        """Get the environment selected by this project"""
+        from pdm.environments.python import EmptyEnvironment
 
         if self.is_global:
             env = PythonEnvironment(self)
@@ -394,6 +435,9 @@ class Project:
             # compatible with the exact version
             env.python_requires = PySpecSet(f"=={self.python.version}")
             return env
+
+        if self.environment_read_only and self._get_project_python() is None:
+            return EmptyEnvironment(self, python=str(self._find_base_python().executable))
 
         return (
             PythonEnvironment(self)
@@ -692,13 +736,15 @@ class Project:
         sources = self.sources or []
         return cls(sources, self.environment, env_spec=env_spec)
 
-    def get_locked_repository(self, env_spec: EnvSpec | None = None) -> LockedRepository:
+    def get_locked_repository(
+        self, env_spec: EnvSpec | None = None, *, environment: BaseEnvironment | None = None
+    ) -> LockedRepository:
         try:
             lockfile = self.lockfile.open_for_read()
         except ProjectError:
             lockfile = {}
 
-        return LockedRepository(lockfile, self.sources, self.environment, env_spec=env_spec)
+        return LockedRepository(lockfile, self.sources, environment or self.environment, env_spec=env_spec)
 
     def split_extras_groups(self, all_groups: list[str]) -> tuple[list[str], list[str]]:
         """Split the groups into extras and non-extras."""
@@ -1027,7 +1073,7 @@ class Project:
             if filter_func is None or filter_func(interpreter):
                 found = True
                 yield interpreter
-        if found or self.is_global or not self.config["python.auto_install"]:
+        if found or self.is_global or self.environment_read_only or not self.config["python.auto_install"]:
             return
 
         if not python_spec:  # handle both empty string and None

@@ -5,7 +5,7 @@ import re
 import sys
 import warnings
 from collections.abc import Generator
-from functools import wraps
+from functools import cached_property, wraps
 from typing import TYPE_CHECKING, NamedTuple, TypeVar, cast
 
 from pdm import termui
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
     from pdm._types import FileHash, RepositoryConfig, SearchResults
     from pdm.environments import BaseEnvironment
+    from pdm.models.caches import CandidateInfoCache, HashCache
 
 
 T = TypeVar("T", bound="BaseRepository")
@@ -66,11 +67,17 @@ class BaseRepository:
 
         self.sources = sources
         self.environment = environment
-        self._candidate_info_cache = environment.project.make_candidate_info_cache(sources)
-        self._hash_cache = environment.project.make_hash_cache()
         self.has_warnings = False
         self.env_spec = environment.allow_all_spec if env_spec is None else env_spec
         self.reporter = LockReporter()
+
+    @cached_property
+    def _candidate_info_cache(self) -> CandidateInfoCache:
+        return self.environment.project.make_candidate_info_cache(self.sources)
+
+    @cached_property
+    def _hash_cache(self) -> HashCache:
+        return self.environment.project.make_hash_cache()
 
     def get_filtered_sources(self, req: Requirement) -> list[RepositoryConfig]:
         """Get matching sources based on the index attribute."""

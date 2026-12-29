@@ -92,13 +92,24 @@ class PythonLocalEnvironment(BaseEnvironment):
         return env
 
     @cached_property
-    def packages_path(self) -> Path:
-        """The local packages path."""
+    def _packages_path(self) -> Path:
         pypackages = self.project.root / "__pypackages__" / self.interpreter.identifier
         if not pypackages.exists() and "-32" in pypackages.name:
             compatible_packages = pypackages.with_name(pypackages.name[:-3])
             if compatible_packages.exists():
                 pypackages = compatible_packages
+        return pypackages
+
+    @property
+    def packages_path(self) -> Path:
+        """The local packages path."""
+        if self.project.environment_read_only:
+            return self._packages_path
+        return self._ensure_packages_path
+
+    @cached_property
+    def _ensure_packages_path(self) -> Path:
+        pypackages = self._packages_path
         scripts = "Scripts" if os.name == "nt" else "bin"
         if not pypackages.parent.exists():
             pypackages.parent.mkdir(parents=True)
