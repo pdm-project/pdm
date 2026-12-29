@@ -4,7 +4,7 @@
 [metadata]
 groups = ["default", "all", "doc", "keyring", "pytest", "test", "tox", "workflow"]
 strategy = ["inherit_metadata"]
-lock_version = "4.5.1"
+lock_version = "4.6.0"
 content_hash = "sha256:f8a7737a165f3e9183532b842b0727596b0e72e720a709266bbca2458727db6a"
 
 [[metadata.targets]]
@@ -520,7 +520,7 @@ files = [
 
 [[package]]
 name = "dep-logic"
-version = "0.8.1"
+version = "0.9.0"
 requires_python = ">=3.10"
 summary = "Python dependency specifications supporting logical operations"
 groups = ["default"]
@@ -528,8 +528,8 @@ dependencies = [
     "packaging>=22",
 ]
 files = [
-    {file = "dep_logic-0.8.1-py3-none-any.whl", hash = "sha256:46f8423a20f67fc829597cf99131763e8d38211b91870c941382253963236c2d"},
-    {file = "dep_logic-0.8.1.tar.gz", hash = "sha256:9ef9525860653240750981bb0eb4859fd16c91fa10e1ad763a050dcec99c605f"},
+    {file = "dep_logic-0.9.0-py3-none-any.whl", hash = "sha256:b135958632f4e8261766084f52c09871b4b34402efde84fb941f70eea45b08da"},
+    {file = "dep_logic-0.9.0.tar.gz", hash = "sha256:b51f883d23824ddf7a4a26d40a3a8e9961d60beec363677d4069bf21e477c47c"},
 ]
 
 [[package]]
