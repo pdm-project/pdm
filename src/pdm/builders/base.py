@@ -272,6 +272,14 @@ class EnvBuilder:
         if "PATH" in os.environ:
             paths.append(os.getenv("PATH", ""))
         env["PATH"] = os.pathsep.join(paths)
+        if (
+            (ca_certs := self._env.project.config.get("pypi.ca_certs"))
+            and "SSL_CERT_FILE" not in os.environ
+            and "SSL_CERT_DIR" not in os.environ
+        ):
+            ca_certs_path = os.path.abspath(ca_certs)
+            env_var = "SSL_CERT_DIR" if os.path.isdir(ca_certs_path) else "SSL_CERT_FILE"
+            env[env_var] = ca_certs_path
         return env
 
     def subprocess_runner(
