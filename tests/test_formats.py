@@ -93,6 +93,31 @@ def test_convert_pipfile_relative_path(project):
     assert settings["dev-dependencies"]["dev"] == [f"-e {url}#egg=my-lib"]
 
 
+def test_convert_pipfile_editable_in_packages(project):
+    """Editable requirements are only allowed in dependency groups.
+
+    An editable package in ``[packages]`` must become a plain path
+    requirement in ``[project]`` instead of an invalid ``-e ...`` line
+    that ``pdm lock`` would skip. Dev and custom categories keep it.
+    """
+    package = project.root / "my-lib"
+    package.mkdir(parents=True)
+    package.joinpath("pyproject.toml").write_text('[project]\nname = "my-lib"\nversion = "1.0"\n')
+    pipfile_path = project.root / "Pipfile"
+    pipfile_path.write_text(
+        '[packages]\nmy-lib = {path = "./my-lib", editable = true}\n\n'
+        '[dev-packages]\nmy-lib = {path = "./my-lib", editable = true}\n\n'
+        '[docs]\nmy-lib = {path = "./my-lib", editable = true}\n',
+        encoding="utf-8",
+    )
+    result, settings = pipfile.convert(project, pipfile_path, None)
+
+    url = project.backend.relative_path_to_url("my-lib")
+    assert result["dependencies"] == [f"my-lib @ {url}"]
+    assert settings["dev-dependencies"]["dev"] == [f"-e {url}#egg=my-lib"]
+    assert settings["dev-dependencies"]["docs"] == [f"-e {url}#egg=my-lib"]
+
+
 @pytest.mark.parametrize(
     "entry,expected",
     [

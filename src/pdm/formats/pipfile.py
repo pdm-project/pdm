@@ -33,10 +33,21 @@ def _convert_specifier(version: str) -> str:
     return f"=={version}"
 
 
-def convert_pipfile_requirement(name: str, req: RequirementDict, backend: BuildBackend) -> str:
+def convert_pipfile_requirement(
+    name: str, req: RequirementDict, backend: BuildBackend, allow_editable: bool = False
+) -> str:
+    """Convert a Pipfile requirement to a requirement line.
+
+    ``editable = true`` is kept only when ``allow_editable`` is set, because
+    editable requirements are only allowed in dependency groups. In the main
+    dependencies the package becomes a plain path (or VCS) requirement, as
+    with Poetry's ``develop = true``.
+    """
     if isinstance(req, str):
         req = _convert_specifier(req)
     elif isinstance(req, dict):
+        if not allow_editable:
+            req.pop("editable", None)
         if "version" in req:
             req["version"] = _convert_specifier(str(req["version"]))
         if "file" in req:
@@ -89,7 +100,10 @@ def convert(project: Project, filename: PathLike, options: Namespace | None) -> 
         )
         settings["dev-dependencies"] = {
             "dev": make_array(
-                [convert_pipfile_requirement(k, req, backend) for k, req in data.get("dev-packages", {}).items()],
+                [
+                    convert_pipfile_requirement(k, req, backend, allow_editable=True)
+                    for k, req in data.get("dev-packages", {}).items()
+                ],
                 True,
             )
         }
@@ -98,7 +112,8 @@ def convert(project: Project, filename: PathLike, options: Namespace | None) -> 
             if category in NON_CATEGORY_SECTIONS or not isinstance(packages, dict):
                 continue
             settings["dev-dependencies"][category] = make_array(
-                [convert_pipfile_requirement(k, req, backend) for k, req in packages.items()], True
+                [convert_pipfile_requirement(k, req, backend, allow_editable=True) for k, req in packages.items()],
+                True,
             )
         return result, settings
 
