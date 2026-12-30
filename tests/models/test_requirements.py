@@ -183,6 +183,11 @@ def test_local_path_does_not_ignore_trailing_text():
             True,
             "mylib",
         ),
+        (
+            'git+https://github.com/org/mylib.git#egg=mylib ; sys_platform == "linux"   ',
+            False,
+            "mylib",
+        ),
     ],
 )
 def test_vcs_requirement_with_marker(line, editable, expected_name):
@@ -195,6 +200,14 @@ def test_vcs_requirement_with_marker(line, editable, expected_name):
     roundtrip = parse_line(req.as_line())
     assert roundtrip == req
     assert str(roundtrip.marker) == str(req.marker)
+
+
+def test_vcs_requirement_allows_trailing_whitespace():
+    req = parse_line("git+https://github.com/org/mylib.git#egg=mylib   \t")
+
+    assert isinstance(req, VcsRequirement)
+    assert req.name == "mylib"
+    assert req.marker is None
 
 
 @pytest.mark.parametrize(
