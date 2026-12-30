@@ -38,6 +38,7 @@ class PdmBasicAuth(MultiDomainBasicAuth):
         return user, password
 
     def _get_auth_from_index_url(self, url: str) -> tuple[MaybeAuth, str | None]:
+        self._selected_source = None
         if not self.sources:
             return None, None
 
@@ -51,6 +52,7 @@ class PdmBasicAuth(MultiDomainBasicAuth):
             if source.username:
                 auth = (source.username, source.password)
             if parsed == target:
+                self._selected_source = source
                 return auth, index
             if parsed.netloc == target.netloc and parsed.scheme == target.scheme:
                 candidates.append((auth, index, parsed, source))

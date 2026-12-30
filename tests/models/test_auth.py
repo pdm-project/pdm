@@ -28,6 +28,21 @@ def test_auth_selects_closest_source(mocker):
     assert auth._selected_source is sources[1]
 
 
+@pytest.mark.parametrize("url", ["https://example.org/simple", "https://example.org/simple/"])
+def test_auth_selects_source_on_exact_url_match(mocker, url):
+    source = RepositoryConfig("pypi", "private", url="https://example.org/simple")
+    auth = PdmBasicAuth(mocker.Mock(), [source])
+
+    credentials, index = auth._get_auth_from_index_url(url)
+
+    assert credentials is None
+    assert index == "https://example.org/simple/"
+    assert auth._selected_source is source
+
+    assert auth._get_auth_from_index_url("https://other.org/simple") == (None, None)
+    assert auth._selected_source is None
+
+
 def test_auth_handles_empty_and_unmatched_sources(mocker):
     auth = PdmBasicAuth(mocker.Mock(), [])
     assert auth._get_auth_from_index_url("https://example.org/simple") == (None, None)
@@ -54,6 +69,31 @@ def test_auth_uses_source_keyring_credentials(mocker):
     result = auth._get_new_credentials("https://example.org", allow_keyring=True)
 
     assert result == ("keyring-user", "keyring-pass")
+    assert auth._selected_source is None
+
+
+def test_auth_populates_keyring_credentials_on_exact_url_match(mocker):
+    source = RepositoryConfig("pypi", "private", url="https://example.org/simple")
+    source.populate_keyring_auth = mocker.Mock(
+        side_effect=lambda: (
+            setattr(source, "username", "keyring-user"),
+            setattr(source, "password", "keyring-pass"),
+        )
+    )
+    auth = PdmBasicAuth(mocker.Mock(), [source])
+    mocker.patch("unearth.auth.get_keyring_auth", return_value=None)
+
+    assert auth._get_new_credentials("https://example.org/simple", allow_netrc=False, allow_keyring=False) == (
+        None,
+        None,
+    )
+    source.populate_keyring_auth.assert_not_called()
+    assert auth._selected_source is None
+
+    result = auth._get_new_credentials("https://example.org/simple", allow_netrc=False, allow_keyring=True)
+
+    assert result == ("keyring-user", "keyring-pass")
+    source.populate_keyring_auth.assert_called_once_with()
     assert auth._selected_source is None
 
 
