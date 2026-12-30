@@ -762,6 +762,19 @@ def test_convert_poetry_python_alternatives(python):
     assert str(poetry._convert_python(python)) == "!=2.8.*,!=3.0.*,!=3.1.*,!=3.2.*,!=3.3.*,<4.0,>=2.7"
 
 
+def test_convert_poetry_pypi_source_without_url(project):
+    pyproject = project.root / "pyproject.toml"
+    pypi_source = '[[tool.poetry.source]]\nname = "pypi"\npriority = "primary"\n'
+    pyproject.write_text(f'[tool.poetry]\nname = "demo"\n{pypi_source}', encoding="utf-8")
+    _, settings = poetry.convert(project, pyproject, ns())
+    assert "source" not in settings
+
+    private_source = '[[tool.poetry.source]]\nname = "private"\nurl = "https://example.org/simple"\n'
+    pyproject.write_text(f'[tool.poetry]\nname = "demo"\n{pypi_source}{private_source}', encoding="utf-8")
+    _, settings = poetry.convert(project, pyproject, ns())
+    assert settings["source"] == [{"name": "private", "url": "https://example.org/simple", "verify_ssl": True}]
+
+
 def test_convert_poetry_sdist_only_include(project):
     pyproject = project.root / "pyproject.toml"
     pyproject.write_text(

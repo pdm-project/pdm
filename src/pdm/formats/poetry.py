@@ -380,14 +380,18 @@ class PoetryMetaConverter(MetaConverter):
 
     @convert_from("source")
     def sources(self, value: list[dict[str, Any]]) -> None:
-        self.settings["source"] = [
+        # Poetry's PyPI source has no URL. PDM uses PyPI by default, and an empty URL would turn it off.
+        sources = [
             {
                 "name": item.get("name", ""),
-                "url": item.get("url", ""),
-                "verify_ssl": item.get("url", "").startswith("https"),
+                "url": item["url"],
+                "verify_ssl": item["url"].startswith("https"),
             }
             for item in value
+            if item.get("url")
         ]
+        if sources:
+            self.settings["source"] = sources
         raise Unset()
 
 
