@@ -83,13 +83,19 @@ def convert(project: Project, filename: PathLike, options: Namespace | None) -> 
                 result["requires-python"] = f">={python_version}"
         if "source" in data:
             settings["source"] = data["source"]
-        result["dependencies"] = make_array(  # type: ignore[assignment]
-            [convert_pipfile_requirement(k, req, backend) for k, req in data.get("packages", {}).items()],
-            True,
-        )
+        dependencies = []
+        editable_dependencies = []
+        for name, req in data.get("packages", {}).items():
+            requirement = convert_pipfile_requirement(name, req, backend)
+            if isinstance(req, dict) and req.get("editable"):
+                editable_dependencies.append(requirement)
+            else:
+                dependencies.append(requirement)
+        result["dependencies"] = make_array(dependencies, True)  # type: ignore[assignment]
         settings["dev-dependencies"] = {
             "dev": make_array(
-                [convert_pipfile_requirement(k, req, backend) for k, req in data.get("dev-packages", {}).items()],
+                editable_dependencies
+                + [convert_pipfile_requirement(k, req, backend) for k, req in data.get("dev-packages", {}).items()],
                 True,
             )
         }
