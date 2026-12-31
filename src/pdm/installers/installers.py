@@ -1,21 +1,26 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import stat
+import threading
+import warnings
 from collections.abc import Iterator
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
+from weakref import WeakKeyDictionary
 
 from installer import install as _install
 from installer._core import _process_WHEEL_file
 from installer.destinations import SchemeDictionaryDestination
 from installer.exceptions import InvalidWheelSource
-from installer.records import RecordEntry
+from installer.records import RecordEntry, parse_record_file
 from installer.sources import WheelContentElement, WheelSource
 from installer.sources import WheelFile as _WheelFile
 
+from pdm.exceptions import PDMWarning
 from pdm.models.cached_package import CachedPackage
 from pdm.utils import make_file_executable
 
@@ -29,6 +34,7 @@ if TYPE_CHECKING:
     from installer.utils import Scheme
 
     from pdm.environments import BaseEnvironment
+    from pdm.termui import UI
 
     LinkMethod = Literal["symlink", "hardlink", "copy"]
 
@@ -70,8 +76,6 @@ class PackageWheelSource(WheelSource):
                 yield Path(root, file)
 
     def get_contents(self) -> Iterator[WheelContentElement]:
-        from installer.records import parse_record_file
-
         record_lines = self.read_dist_info("RECORD").splitlines()
         records = parse_record_file(record_lines)
         record_mapping = {record[0]: record for record in records}
@@ -91,6 +95,73 @@ class PackageWheelSource(WheelSource):
                 yield record, stream, is_executable
 
 
+def _path_key(base: str, path: str) -> str:
+    """Filesystem key of ``path`` installed relative to ``base``.
+
+    Absolute and normalized so the same file matches no matter which scheme it
+    is recorded under: a RECORD entry for a script is relative to the library
+    root (e.g. ``../../../bin/tool``) while the file is written relative to the
+    scripts scheme.
+    """
+    return os.path.normcase(os.path.abspath(os.path.join(base, path)))
+
+
+class _FileOwnership:
+    """Which distributions provide which installed files (issue #3651).
+
+    One instance is shared by all installations into the same environment. A
+    distribution claims a path as soon as it starts writing it, so a parallel
+    install can see an owner whose RECORD file is not written yet.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._claimants: dict[str, set[str]] = {}
+        self._scanned = False
+
+    def load(self, roots: Iterable[str]) -> None:
+        """Index the installed RECORD files below ``roots``, once."""
+        with self._lock:
+            if self._scanned:
+                return
+            self._scanned = True
+            for root in roots:
+                base = Path(root)
+                if not base.is_dir():
+                    continue
+                for dist_info in base.glob("*.dist-info"):
+                    record = dist_info / "RECORD"
+                    if not record.is_file():
+                        continue
+                    dist = dist_info.name[: -len(".dist-info")].rsplit("-", 1)[0]
+                    with contextlib.suppress(Exception):  # ignore malformed RECORD files
+                        rows = parse_record_file(record.read_text("utf-8", errors="ignore").splitlines())
+                        for entry, _hash, _size in rows:
+                            self._claimants.setdefault(_path_key(root, entry), set()).add(dist)
+
+    def claim(self, key: str, dist: str) -> None:
+        with self._lock:
+            self._claimants.setdefault(key, set()).add(dist)
+
+    def claimants(self, key: str) -> set[str]:
+        with self._lock:
+            return set(self._claimants.get(key, ()))
+
+
+_ownership_indices: WeakKeyDictionary[BaseEnvironment, _FileOwnership] = WeakKeyDictionary()
+_ownership_indices_lock = threading.Lock()
+
+
+def _ownership_for(environment: BaseEnvironment) -> _FileOwnership:
+    """Return the ownership index shared by all installs into ``environment``."""
+    with _ownership_indices_lock:
+        index = _ownership_indices.get(environment)
+        if index is None:
+            index = _FileOwnership()
+            _ownership_indices[environment] = index
+        return index
+
+
 class InstallDestination(SchemeDictionaryDestination):
     def __init__(
         self,
@@ -98,15 +169,19 @@ class InstallDestination(SchemeDictionaryDestination):
         link_method: LinkMethod = "copy",
         rename_pth: bool = False,
         dist_name: str | None = None,
+        ownership: _FileOwnership | None = None,
+        ui: UI | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         self.link_method = link_method
         self.rename_pth = rename_pth
         self.dist_name = dist_name
-        # Replaced paths -> the other distribution that owned them (issue #3651).
-        self.overwritten_files: dict[str, str] = {}
-        self._record_owners: dict[str, dict[str, str]] = {}
+        self.ui = ui
+        # Replaced paths -> the other distributions that owned them (issue #3651).
+        self.overwritten_files: dict[str, list[str]] = {}
+        self._ownership = ownership if ownership is not None else _FileOwnership()
+        self._ownership.load(self.scheme_dict.values())
 
     def _owner_from_cache_link(self, target_path: Path) -> str | None:
         """Name the distribution a cached symlink points at, if any."""
@@ -117,55 +192,43 @@ class InstallDestination(SchemeDictionaryDestination):
                 return part[: -len(".whl.cache")].split("-")[0]
         return None
 
-    def _owner_from_records(self, scheme: Scheme, path: str) -> str | None:
-        """Name the installed distribution that lists ``path`` in its RECORD."""
-        if scheme not in self._record_owners:
-            owners: dict[str, str] = {}
-            root = Path(self.scheme_dict[scheme])
-            if root.is_dir():
-                for dist_info in root.glob("*.dist-info"):
-                    record = dist_info / "RECORD"
-                    if not record.is_file():
-                        continue
-                    dist = dist_info.name[: -len(".dist-info")].rsplit("-", 1)[0]
-                    for line in record.read_text("utf-8", errors="ignore").splitlines():
-                        entry = line.split(",", 1)[0]
-                        if entry:
-                            owners.setdefault(entry, dist)
-            self._record_owners[scheme] = owners
-        return self._record_owners[scheme].get(path)
-
-    def _previous_owner(self, scheme: Scheme, path: str, target_path: Path) -> str | None:
-        """Return the *other* distribution providing ``path``, if there is one."""
+    def _previous_owners(self, scheme: Scheme, path: str, target_path: Path) -> list[str]:
+        """Names of the *other* distributions providing ``path``, if any."""
         from packaging.utils import canonicalize_name
 
         if self.dist_name is None:
-            return None
+            return []
         owner = self._owner_from_cache_link(target_path)
-        if owner is None:
-            owner = self._owner_from_records(scheme, path)
-        if owner is None or canonicalize_name(owner) == canonicalize_name(self.dist_name):
-            return None
-        return owner
+        if owner is not None:
+            # A cached symlink points at one distribution's wheel: that is the
+            # distribution whose content is actually being replaced.
+            claimants = {owner}
+        else:
+            claimants = self._ownership.claimants(_path_key(self.scheme_dict[scheme], path))
+        me = canonicalize_name(self.dist_name)
+        others = {canonicalize_name(name) for name in claimants}
+        others.discard(me)
+        return sorted(others)
 
     def _warn_overwritten_files(self) -> None:
         if not self.overwritten_files:
             return
-        from pdm import termui
+        from packaging.utils import canonicalize_name
 
-        owners = sorted(set(self.overwritten_files.values()))
+        owners = sorted({owner for others in self.overwritten_files.values() for owner in others})
         files = sorted(self.overwritten_files)
         shown = ", ".join(files[:10])
         if len(files) > 10:
             shown += f", and {len(files) - 10} more"
-        termui.logger.warning(
-            "%s overwrites %d file(s) already provided by %s: %s. "
-            "When several distributions provide the same file, only the last installed one takes effect.",
-            self.dist_name,
-            len(files),
-            ", ".join(owners),
-            shown,
+        message = (
+            f"{canonicalize_name(self.dist_name)} overwrites {len(files)} file(s) already provided by "
+            f"{', '.join(owners)}: {shown}. "
+            "When several distributions provide the same file, only the last installed one takes effect."
         )
+        if self.ui is not None:
+            self.ui.warn(message)
+        else:
+            warnings.warn(message, PDMWarning, stacklevel=1)
 
     def _compile_bytecode(self, scheme: Scheme, record: RecordEntry) -> None:
         if self.link_method == "symlink":
@@ -209,10 +272,14 @@ class InstallDestination(SchemeDictionaryDestination):
         from installer.utils import copyfileobj_with_hashing
 
         target_path = self._path_with_destdir(scheme, path)
+        if self.dist_name is not None:
+            # Claim the path before writing it, so a concurrent install that
+            # overwrites it sees us even before our RECORD file exists.
+            self._ownership.claim(_path_key(self.scheme_dict[scheme], path), self.dist_name)
         if target_path.exists():
-            previous_owner = self._previous_owner(scheme, path, target_path)
-            if previous_owner is not None:
-                self.overwritten_files[path] = previous_owner
+            previous_owners = self._previous_owners(scheme, path, target_path)
+            if previous_owners:
+                self.overwritten_files[path] = previous_owners
             target_path.unlink()
 
         target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -286,6 +353,8 @@ def install_wheel(
         link_method=link_method,
         rename_pth=rename_pth,
         dist_name=dist_name,
+        ownership=_ownership_for(environment),
+        ui=environment.project.core.ui,
     )
     if install_links:
         package = environment.project.package_cache.cache_wheel(wheel)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import logging
 import os
 import venv
@@ -15,6 +16,7 @@ from pdm.environments.base import BaseEnvironment
 from pdm.environments.local import PythonLocalEnvironment
 from pdm.environments.python import PythonEnvironment
 from pdm.installers import InstallManager
+from pdm.installers.installers import InstallDestination
 from pdm.models.cached_package import CachedPackage
 from pdm.models.candidates import Candidate
 from pdm.models.requirements import parse_requirement
@@ -319,59 +321,189 @@ def test_compress_file_list_for_rename():
     assert sorted(compress_for_rename(abs_paths)) == [os.path.join(project_root, "test-removal" + os.sep)]
 
 
-def _build_wheel_with_shared_file(
-    tmp_path: Path, dist_name: str, version: str = "1.0.0", shared_content: str = ""
+def _build_wheel(
+    tmp_path: Path,
+    dist_name: str,
+    *,
+    version: str = "1.0.0",
+    files: dict[str, str] | None = None,
+    scripts: dict[str, str] | None = None,
 ) -> Path:
-    """Build a minimal wheel that ships ``shared/__init__.py`` (like PySide6's
-    split distributions all ship ``PySide6/__init__.py``)."""
+    """Build a minimal wheel.
+
+    ``files`` are installed into purelib, ``scripts`` into the scripts scheme
+    (via ``{dist}-{version}.data/scripts``), like the split PySide6 wheels that
+    all ship ``PySide6/__init__.py``.
+    """
+    import csv
     import zipfile
 
     # PEP 427: distribution names are underscored in wheel file names.
     wheel_name = dist_name.replace("-", "_")
-    wheel_path = tmp_path / f"{wheel_name}-{version}-py3-none-any.whl"
     dist_info = f"{wheel_name}-{version}.dist-info"
-    files = {
-        "shared/__init__.py": shared_content.encode(),
-        f"{dist_info}/METADATA": f"Metadata-Version: 2.1\nName: {dist_name}\nVersion: {version}\n".encode(),
-        f"{dist_info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-        f"{dist_info}/RECORD": f"shared/__init__.py,,\n{dist_info}/METADATA,,\n{dist_info}/WHEEL,,\n".encode(),
-    }
+    data_dir = f"{wheel_name}-{version}.data"
+    contents: dict[str, bytes] = {}
+    record_rows: list[str] = []
+    for rel, content in (files or {}).items():
+        contents[rel] = content.encode()
+        record_rows.append(rel)
+    for name, content in (scripts or {}).items():
+        contents[f"{data_dir}/scripts/{name}"] = content.encode()
+        record_rows.append(f"{data_dir}/scripts/{name}")
+    # RECORD is CSV: filenames containing commas must be quoted on write.
+    record_stream = io.StringIO()
+    writer = csv.writer(record_stream, lineterminator="\n")
+    for row in [*record_rows, f"{dist_info}/METADATA", f"{dist_info}/WHEEL"]:
+        writer.writerow([row, "", ""])
+    contents[f"{dist_info}/METADATA"] = f"Metadata-Version: 2.1\nName: {dist_name}\nVersion: {version}\n".encode()
+    contents[f"{dist_info}/WHEEL"] = b"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+    contents[f"{dist_info}/RECORD"] = record_stream.getvalue().encode()
+
+    wheel_path = tmp_path / f"{wheel_name}-{version}-py3-none-any.whl"
     with zipfile.ZipFile(wheel_path, "w") as zf:
-        for name, content in files.items():
+        for name, content in contents.items():
             zf.writestr(name, content)
     return wheel_path
 
 
+def _visible_output(capsys) -> str:
+    """The text a user would see on stderr, with rich line wrapping collapsed."""
+    return " ".join(capsys.readouterr().err.split())
+
+
 @pytest.mark.parametrize("use_install_cache", [False, True])
-def test_warn_when_another_distribution_overwrites_a_file(project, use_install_cache, tmp_path, caplog):
+def test_warn_when_another_distribution_overwrites_a_file(project, use_install_cache, tmp_path, capsys):
     """Two distributions shipping the same file must not silently shadow each other.
 
     The split PySide6 distributions all provide ``PySide6/__init__.py``; with the
     install cache the second install replaces the first one's symlink with no
-    message at all (issue #3651).
+    message at all (issue #3651). The warning must reach the user through the
+    regular warning channel, not the install log file.
     """
-    import logging
-
-    caplog.set_level(logging.WARNING, logger="pdm.termui")
-    logging.getLogger("pdm.termui").addHandler(caplog.handler)
-
-    wheel_a = _build_wheel_with_shared_file(tmp_path, "dist-alpha", shared_content="ORIGIN = 'alpha'\n")
-    wheel_b = _build_wheel_with_shared_file(tmp_path, "dist-beta", shared_content="ORIGIN = 'beta'\n")
+    wheel_a = _build_wheel(tmp_path, "dist-alpha", files={"shared/__init__.py": "ORIGIN = 'alpha'\n"})
+    wheel_b = _build_wheel(tmp_path, "dist-beta", files={"shared/__init__.py": "ORIGIN = 'beta'\n"})
 
     installer = InstallManager(project.environment, use_install_cache=use_install_cache)
     req_a = parse_requirement(f"dist-alpha @ {wheel_a.as_uri()}")
     installer.install(Candidate(req_a))
 
     # Reinstalling the same distribution overwrites its own file: no warning.
-    caplog.clear()
     installer.install(Candidate(req_a))
-    reinstall_warnings = [m for m in caplog.messages if "overwrites" in m and "shared" in m]
-    assert not reinstall_warnings, f"reinstall should not warn: {reinstall_warnings}"
+    assert "overwrites" not in _visible_output(capsys)
 
-    # A different distribution shipping the same file must warn.
-    caplog.clear()
+    # A different distribution shipping the same file must warn, visibly.
     req_b = parse_requirement(f"dist-beta @ {wheel_b.as_uri()}")
     installer.install(Candidate(req_b))
+    output = _visible_output(capsys)
+    assert "overwrites" in output, f"expected an overwrite warning, got: {output!r}"
+    assert "dist-alpha" in output and "dist-beta" in output, output
+    assert "shared/__init__.py" in output, output
 
-    overwrite_warnings = [m for m in caplog.messages if "overwrites" in m and "shared" in m]
-    assert overwrite_warnings, f"expected an overwrite warning, got: {caplog.messages}"
+
+def test_overwrite_warning_for_script_collisions(project, tmp_path, capsys):
+    """Script files are recorded as ``../../../bin/tool`` in the owner's RECORD.
+
+    Ownership must be resolved across schemes so script collisions warn too.
+    """
+    wheel_a = _build_wheel(tmp_path, "dist-alpha", files={"alpha/__init__.py": ""}, scripts={"tool": "#!/bin/sh\n"})
+    wheel_b = _build_wheel(tmp_path, "dist-beta", files={"beta/__init__.py": ""}, scripts={"tool": "#!/bin/sh\n"})
+    installer = InstallManager(project.environment, use_install_cache=False)
+    req_a = parse_requirement(f"dist-alpha @ {wheel_a.as_uri()}")
+    installer.install(Candidate(req_a))
+    _visible_output(capsys)
+
+    req_b = parse_requirement(f"dist-beta @ {wheel_b.as_uri()}")
+    installer.install(Candidate(req_b))
+    output = _visible_output(capsys)
+    assert "overwrites" in output and "dist-alpha" in output and "tool" in output, output
+
+    # A fresh install session must resolve the owner from the library RECORD,
+    # whose entry points into the scripts scheme via a relative path.
+    destination = InstallDestination(
+        scheme_dict=project.environment.get_paths(),
+        interpreter="python",
+        script_kind="posix",
+        dist_name="dist-gamma",
+    )
+    with io.BytesIO(b"#!/bin/sh\n") as stream:
+        destination.write_to_fs("scripts", "tool", stream, False)
+    assert destination.overwritten_files["tool"] == ["dist-alpha", "dist-beta"]
+
+
+def test_overwrite_warning_for_paths_with_commas(project, tmp_path):
+    """RECORD is CSV: a filename with a comma is quoted and must be parsed as such."""
+    wheel_a = _build_wheel(tmp_path, "dist-alpha", files={"shared/a,b.py": "a = 1\n"})
+    installer = InstallManager(project.environment)
+    req_a = parse_requirement(f"dist-alpha @ {wheel_a.as_uri()}")
+    installer.install(Candidate(req_a))
+
+    # A fresh install session finds the owner only by parsing the installed RECORD.
+    destination = InstallDestination(
+        scheme_dict=project.environment.get_paths(),
+        interpreter="python",
+        script_kind="posix",
+        dist_name="dist-beta",
+    )
+    with io.BytesIO(b"b = 2\n") as stream:
+        destination.write_to_fs("purelib", "shared/a,b.py", stream, False)
+    assert destination.overwritten_files["shared/a,b.py"] == ["dist-alpha"]
+
+
+def test_shared_file_keeps_all_claimants(project, tmp_path, capsys):
+    """With copy installs both RECORDs stay: updating one distribution must not
+    silently clobber the other's file."""
+    wheel_a = _build_wheel(tmp_path, "dist-alpha", files={"shared/__init__.py": "ORIGIN = 'alpha'\n"})
+    wheel_b = _build_wheel(tmp_path, "dist-beta", files={"shared/__init__.py": "ORIGIN = 'beta'\n"})
+    installer = InstallManager(project.environment, use_install_cache=False)
+    req_a = parse_requirement(f"dist-alpha @ {wheel_a.as_uri()}")
+    req_b = parse_requirement(f"dist-beta @ {wheel_b.as_uri()}")
+    installer.install(Candidate(req_a))
+    _visible_output(capsys)
+    installer.install(Candidate(req_b))
+    assert "dist-alpha" in _visible_output(capsys)
+
+    # Updating A rewrites B's file and must say so.
+    installer.install(Candidate(req_a))
+    output = _visible_output(capsys)
+    assert "overwrites" in output and "dist-beta" in output, output
+
+    # Both claimants are preserved when ownership is read back from RECORDs.
+    destination = InstallDestination(
+        scheme_dict=project.environment.get_paths(),
+        interpreter="python",
+        script_kind="posix",
+        dist_name="dist-gamma",
+    )
+    with io.BytesIO(b"gamma\n") as stream:
+        destination.write_to_fs("purelib", "shared/__init__.py", stream, False)
+    assert destination.overwritten_files["shared/__init__.py"] == ["dist-alpha", "dist-beta"]
+
+
+def test_unfinished_install_is_reported_as_previous_owner(tmp_path):
+    """A parallel install may overwrite a file before the first one writes RECORD."""
+    from pdm.installers.installers import _FileOwnership
+
+    ownership = _FileOwnership()
+    scheme_dict = {"purelib": str(tmp_path / "purelib"), "scripts": str(tmp_path / "bin")}
+    dest_a = InstallDestination(
+        scheme_dict=scheme_dict,
+        interpreter="python",
+        script_kind="posix",
+        dist_name="dist-alpha",
+        ownership=ownership,
+    )
+    with io.BytesIO(b"a = 1\n") as stream:
+        dest_a.write_to_fs("purelib", "shared/__init__.py", stream, False)
+    # A has written the file but not finalized: its RECORD does not exist yet.
+
+    dest_b = InstallDestination(
+        scheme_dict=scheme_dict,
+        interpreter="python",
+        script_kind="posix",
+        dist_name="dist-beta",
+        ownership=ownership,
+    )
+    with io.BytesIO(b"b = 2\n") as stream:
+        dest_b.write_to_fs("purelib", "shared/__init__.py", stream, False)
+    assert dest_b.overwritten_files["shared/__init__.py"] == ["dist-alpha"]
+    assert not dest_a.overwritten_files
