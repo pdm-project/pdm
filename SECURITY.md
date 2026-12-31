@@ -10,6 +10,27 @@ currently being supported with security updates.
 | Latest minor version   | :white_check_mark: |
 | Otherwise   | :x:                |
 
+## Attacker model
+
+PDM is a Python package and dependency manager whose workflows assume trust in the
+local project directory and Python environments it operates on. Running PDM against
+an untrusted repository falls outside this trust boundary and should only be done
+inside an isolated environment.
+
+## Code execution
+
+During normal operation, PDM invokes Python interpreters to inspect the runtime
+environment and collect interpreter metadata. For example:
+
+- PDM runs discovered or configured Python interpreters on the system to query
+  metadata such as version, platform, and environment paths
+- PDM may invoke a Python executable inside a project's virtual environment (such as
+  `.venv/bin/python` or `.venv\Scripts\python.exe` on Windows) to probe interpreter
+  metadata, including during read-only commands like `pdm info` or `pdm list` and
+  even when the virtual environment has not been activated
+
+These interpreter-probing behaviors are not considered vulnerabilities in PDM.
+
 ## Reporting a Vulnerability
 
 If you discover a potential security vulnerability, we kindly request that you refrain from sharing the information publicly and report it to us directly. 
