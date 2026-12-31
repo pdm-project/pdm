@@ -317,3 +317,61 @@ def test_compress_file_list_for_rename():
     }
     abs_paths = {os.path.join(project_root, path) for path in paths}
     assert sorted(compress_for_rename(abs_paths)) == [os.path.join(project_root, "test-removal" + os.sep)]
+
+
+def _build_wheel_with_shared_file(
+    tmp_path: Path, dist_name: str, version: str = "1.0.0", shared_content: str = ""
+) -> Path:
+    """Build a minimal wheel that ships ``shared/__init__.py`` (like PySide6's
+    split distributions all ship ``PySide6/__init__.py``)."""
+    import zipfile
+
+    # PEP 427: distribution names are underscored in wheel file names.
+    wheel_name = dist_name.replace("-", "_")
+    wheel_path = tmp_path / f"{wheel_name}-{version}-py3-none-any.whl"
+    dist_info = f"{wheel_name}-{version}.dist-info"
+    files = {
+        "shared/__init__.py": shared_content.encode(),
+        f"{dist_info}/METADATA": f"Metadata-Version: 2.1\nName: {dist_name}\nVersion: {version}\n".encode(),
+        f"{dist_info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        f"{dist_info}/RECORD": f"shared/__init__.py,,\n{dist_info}/METADATA,,\n{dist_info}/WHEEL,,\n".encode(),
+    }
+    with zipfile.ZipFile(wheel_path, "w") as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+    return wheel_path
+
+
+@pytest.mark.parametrize("use_install_cache", [False, True])
+def test_warn_when_another_distribution_overwrites_a_file(project, use_install_cache, tmp_path, caplog):
+    """Two distributions shipping the same file must not silently shadow each other.
+
+    The split PySide6 distributions all provide ``PySide6/__init__.py``; with the
+    install cache the second install replaces the first one's symlink with no
+    message at all (issue #3651).
+    """
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="pdm.termui")
+    logging.getLogger("pdm.termui").addHandler(caplog.handler)
+
+    wheel_a = _build_wheel_with_shared_file(tmp_path, "dist-alpha", shared_content="ORIGIN = 'alpha'\n")
+    wheel_b = _build_wheel_with_shared_file(tmp_path, "dist-beta", shared_content="ORIGIN = 'beta'\n")
+
+    installer = InstallManager(project.environment, use_install_cache=use_install_cache)
+    req_a = parse_requirement(f"dist-alpha @ {wheel_a.as_uri()}")
+    installer.install(Candidate(req_a))
+
+    # Reinstalling the same distribution overwrites its own file: no warning.
+    caplog.clear()
+    installer.install(Candidate(req_a))
+    reinstall_warnings = [m for m in caplog.messages if "overwrites" in m and "shared" in m]
+    assert not reinstall_warnings, f"reinstall should not warn: {reinstall_warnings}"
+
+    # A different distribution shipping the same file must warn.
+    caplog.clear()
+    req_b = parse_requirement(f"dist-beta @ {wheel_b.as_uri()}")
+    installer.install(Candidate(req_b))
+
+    overwrite_warnings = [m for m in caplog.messages if "overwrites" in m and "shared" in m]
+    assert overwrite_warnings, f"expected an overwrite warning, got: {caplog.messages}"
