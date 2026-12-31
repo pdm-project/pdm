@@ -41,6 +41,11 @@ def renames(old: str, new: str) -> None:
             pass
 
 
+def _copy_missing(src: str, dst: str) -> None:
+    if not os.path.lexists(dst):
+        shutil.copy2(src, dst)
+
+
 def compress_for_rename(paths: Iterable[NormalizedPath]) -> set[NormalizedPath]:
     """Returns a set containing the paths that need to be renamed.
 
@@ -130,6 +135,8 @@ class BaseRemovePaths(abc.ABC):
         self.dist = dist
         self.environment = environment
         self._paths: set[NormalizedPath] = set()
+        # Maps the normalized paths and their parents to the paths in the original case
+        self._original_paths: dict[NormalizedPath, str] = {}
         self._pth_entries: set[str] = set()
         self.refer_to: str | None = None
 
@@ -214,8 +221,10 @@ class BaseRemovePaths(abc.ABC):
         self._pth_entries.add(line)
 
     def add_path(self, path: str) -> None:
-        normalized_path = NormalizedPath(os.path.normcase(os.path.expanduser(os.path.abspath(path))))
+        original_path = os.path.expanduser(os.path.abspath(path))
+        normalized_path = NormalizedPath(os.path.normcase(original_path))
         self._paths.add(normalized_path)
+        self._remember_case(original_path)
         if path.endswith(".py"):
             self._paths.update(_cache_file_from_source(normalized_path))
         elif path.replace("\\", "/").endswith(".dist-info/REFER_TO"):
@@ -223,6 +232,19 @@ class BaseRemovePaths(abc.ABC):
                 line = f.readline().decode().strip()
             if line:
                 self.refer_to = line
+
+    def _remember_case(self, path: str) -> None:
+        while (normalized_path := NormalizedPath(os.path.normcase(path))) not in self._original_paths:
+            self._original_paths[normalized_path] = path
+            path = os.path.dirname(path)
+
+    def _restore_case(self, path: str) -> str:
+        """Return the path in its original case, normalized paths are lowercase on Windows."""
+        path = path.rstrip(os.sep)
+        if path in self._original_paths:
+            return self._original_paths[NormalizedPath(path)]
+        parent, name = os.path.split(path)
+        return os.path.join(self._restore_case(parent), name) if name else path
 
 
 class StashedRemovePaths(BaseRemovePaths):
@@ -278,8 +300,19 @@ class StashedRemovePaths(BaseRemovePaths):
             new_path = os.path.join(new_root, relpath)
             if is_dir and os.path.isdir(new_path):
                 os.rmdir(new_path)
-            renames(old_path, new_path)
-            self._stashed.append((old_path, new_path))
+            try:
+                renames(old_path, new_path)
+            except OSError:
+                if is_dir and os.path.isdir(new_path):
+                    # The directory was copied, but deleting the original failed halfway, e.g. because
+                    # a file is open on Windows. Put back the files that are already deleted.
+                    dest = self._restore_case(old_path)
+                    try:
+                        shutil.copytree(new_path, dest, True, copy_function=_copy_missing, dirs_exist_ok=True)
+                    except OSError as e:
+                        termui.logger.warning("Can't put back all files of %s: %s", dest, e)
+                raise
+            self._stashed.append((self._restore_case(old_path), new_path))
 
     def commit(self) -> None:
         for tempdir in self._tempdirs.values():
@@ -287,6 +320,11 @@ class StashedRemovePaths(BaseRemovePaths):
                 tempdir.cleanup()
             except FileNotFoundError:
                 pass
+            except OSError as e:
+                # The files are already moved away, so the removal itself is complete. This happens
+                # on Windows when a file is in use, e.g. an extension module loaded by another process.
+                termui.logger.warning("Can't delete the temporary directory %s: %s", tempdir.name, e)
+                shutil.rmtree(tempdir.name, ignore_errors=True)
         self._tempdirs.clear()
         self._stashed.clear()
         self._saved_pth = None

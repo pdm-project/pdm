@@ -4,6 +4,7 @@ import logging
 import os
 import venv
 from collections.abc import Callable
+from importlib.metadata import Distribution
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from pdm.core import Core
 from pdm.environments.base import BaseEnvironment
 from pdm.environments.local import PythonLocalEnvironment
 from pdm.environments.python import PythonEnvironment
+from pdm.exceptions import UninstallError
 from pdm.installers import InstallManager
 from pdm.models.cached_package import CachedPackage
 from pdm.models.candidates import Candidate
@@ -96,6 +98,76 @@ def test_uninstall_commit_rollback(project):
     assert not os.path.exists(lib_file)
     remove_paths.rollback()
     assert os.path.exists(lib_file)
+
+
+@pytest.fixture
+def mixed_case_dist(project):
+    """A distribution with uppercase letters in its paths, next to an unrelated module"""
+    lib_path = Path(project.environment.get_paths()["purelib"])
+    files = ["Demo_Pkg/__init__.py", "Demo_Pkg/Sub/mod.py", "Demo_Pkg/zz.py", "Demo_Pkg-1.0.dist-info/METADATA"]
+    for file in [*files, "other.py"]:
+        lib_path.joinpath(file).parent.mkdir(parents=True, exist_ok=True)
+        lib_path.joinpath(file).write_text("Name: Demo_Pkg\nVersion: 1.0\n" if "METADATA" in file else "")
+    dist_info = lib_path / "Demo_Pkg-1.0.dist-info"
+    dist_info.joinpath("RECORD").write_text(
+        "".join(f"{file},,\n" for file in [*files, "Demo_Pkg-1.0.dist-info/RECORD"])
+    )
+    return Distribution.at(dist_info)
+
+
+def _list_files(root):
+    return sorted(path.relative_to(root).as_posix() for path in Path(root).rglob("*"))
+
+
+def test_uninstall_rollback_keeps_path_case(project, mixed_case_dist):
+    lib_path = project.environment.get_paths()["purelib"]
+    before = _list_files(lib_path)
+
+    remove_paths = InstallManager(project.environment).get_paths_to_remove(mixed_case_dist)
+    remove_paths.remove()
+    assert _list_files(lib_path) == ["other.py"]
+    remove_paths.rollback()
+
+    assert _list_files(lib_path) == before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Open files can be deleted on other platforms")
+def test_uninstall_keeps_all_files_when_one_is_open(project, mixed_case_dist):
+    lib_path = project.environment.get_paths()["purelib"]
+    before = _list_files(lib_path)
+
+    with open(os.path.join(lib_path, "Demo_Pkg", "__init__.py")), pytest.raises(UninstallError):
+        InstallManager(project.environment).uninstall(mixed_case_dist)
+
+    assert _list_files(lib_path) == before
+
+
+def test_uninstall_succeeds_when_stash_cannot_be_deleted(project, monkeypatch):
+    """On Windows, a loaded extension module can be moved but not deleted."""
+    req = parse_requirement("demo")
+    candidate = Candidate(
+        req,
+        link=Link("http://fixtures.test/artifacts/demo-0.0.1-py2.py3-none-any.whl"),
+    )
+    installer = InstallManager(project.environment)
+    lib_path = project.environment.get_paths()["purelib"]
+    installer.install(candidate)
+    dist = project.environment.get_working_set()["demo"]
+
+    stashes = []
+
+    def cleanup(self):
+        stashes.append(self.name)
+        raise PermissionError(13, "Access is denied", self.name)
+
+    with monkeypatch.context() as m:
+        m.setattr("pdm.installers.uninstallers.TemporaryDirectory.cleanup", cleanup)
+        installer.uninstall(dist)
+
+    assert not os.path.exists(os.path.join(lib_path, "demo.py"))
+    assert not os.path.exists(os.path.join(lib_path, "demo-0.0.1.dist-info"))
+    assert stashes
+    assert not any(os.path.exists(stash) for stash in stashes)
 
 
 def test_rollback_after_commit(project, caplog):
