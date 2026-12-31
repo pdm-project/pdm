@@ -211,7 +211,7 @@ class InstallDestination(SchemeDictionaryDestination):
         return sorted(others)
 
     def _warn_overwritten_files(self) -> None:
-        if not self.overwritten_files:
+        if not self.overwritten_files or self.dist_name is None:
             return
         from packaging.utils import canonicalize_name
 
