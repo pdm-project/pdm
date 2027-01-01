@@ -127,7 +127,10 @@ class ProjectTemplate:
         if src.is_dir():
             dst.mkdir(exist_ok=True)
             for child in src.iterdir():
-                ProjectTemplate.mirror(child, dst / child.name, skip, copyfunc)
+                target = dst / child.name
+                # A symlink may lead out of the project, don't overwrite anything through it.
+                can_overwrite = overwrite and not target.is_symlink()
+                ProjectTemplate.mirror(child, target, skip, copyfunc, overwrite=can_overwrite)
         elif src.name.endswith(".pyc"):
             return
         elif overwrite or not dst.exists():

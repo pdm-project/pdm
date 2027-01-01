@@ -11,7 +11,7 @@ The template is given as a positional argument of `pdm new`, in one of the follo
 
 And `pdm new my-project` will use the default template built in and create a project at the given path.
 
-`pdm init` command also supports the same template argument. The project will be initialized at the current directory, existing files with the same name will be overwritten.
+`pdm init` command also supports the same template argument. The project will be initialized at the current directory, existing files with the same name are kept unless `--overwrite` is given.
 
 ## Contribute a template
 

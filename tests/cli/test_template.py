@@ -51,6 +51,38 @@ def test_module_project_template(project_no_init):
     assert os.access(project_no_init.root / "foo.py", os.W_OK)
 
 
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_template_overwrite_existing_files(project_no_init, overwrite):
+    root = project_no_init.root
+    root.joinpath("tests").mkdir()
+    existing = [root / "README.md", root / "tests" / "__init__.py"]
+    for path in existing:
+        path.write_text("existing")
+
+    with ProjectTemplate("default") as template:
+        template.generate(root, {"project": {"name": "foo", "version": "0.1.0"}}, overwrite=overwrite)
+
+    assert [path.read_text() != "existing" for path in existing] == [overwrite, overwrite]
+
+
+def test_template_overwrite_not_through_symlinks(project_no_init, tmp_path_factory):
+    root = project_no_init.root
+    outside = tmp_path_factory.mktemp("outside")
+    targets = [outside / "shared.md", outside / "__init__.py"]
+    for path in targets:
+        path.write_text("existing")
+    try:
+        root.joinpath("README.md").symlink_to(targets[0])
+        root.joinpath("tests").symlink_to(outside, target_is_directory=True)
+    except OSError as e:
+        pytest.skip(f"symlink is not supported: {e}")
+
+    with ProjectTemplate("default") as template:
+        template.generate(root, {"project": {"name": "foo", "version": "0.1.0"}}, overwrite=True)
+
+    assert [path.read_text() for path in targets] == ["existing", "existing"]
+
+
 def test_module_project_template_generate_application(project_no_init):
     metadata = {
         "project": {"name": "", "version": "", "requires-python": ">=3.10"},
