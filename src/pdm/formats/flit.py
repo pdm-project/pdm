@@ -35,8 +35,11 @@ def check_fingerprint(project: Project | None, filename: PathLike) -> bool:
 
 
 def _get_author(metadata: dict[str, Any], type_: str = "author") -> list[str]:
-    author = {"name": metadata.pop(type_)}
+    author = {}
+    name = metadata.pop(type_, None)
     email = metadata.pop(f"{type_}-email", None)
+    if name is not None:
+        author["name"] = name
     if email is not None:
         author["email"] = email
     return cast(list[str], array_of_inline_tables([author]))
@@ -120,9 +123,9 @@ class FlitMetaConverter(MetaConverter):
         self._data["description"] = description or description_in_ast or ""
         self.warn_against_dynamic_version_or_docstring(source, self._data["version"], self._data["description"])
         # author and maintainer
-        if "author" in metadata:
+        if "author" in metadata or "author-email" in metadata:
             self._data["authors"] = _get_author(metadata)
-        if "maintainer" in metadata:
+        if "maintainer" in metadata or "maintainer-email" in metadata:
             self._data["maintainers"] = _get_author(metadata, "maintainer")
         if "license" in metadata:
             self._data["license"] = make_inline_table({"text": metadata.pop("license")})

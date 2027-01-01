@@ -1270,6 +1270,32 @@ def test_convert_flit_author_and_maintainer_without_email(project, tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("metadata", "expected_authors", "expected_maintainers"),
+    [
+        ('author-email = "thomas@kluyver.me.uk"', [{"email": "thomas@kluyver.me.uk"}], None),
+        ('maintainer-email = "frost@example.com"', None, [{"email": "frost@example.com"}]),
+        (
+            'author-email = "thomas@kluyver.me.uk"\nmaintainer = "Frost Ming"',
+            [{"email": "thomas@kluyver.me.uk"}],
+            [{"name": "Frost Ming"}],
+        ),
+    ],
+)
+def test_convert_flit_email_only_contacts(project, tmp_path, metadata, expected_authors, expected_maintainers):
+    pyproject_file = tmp_path / "pyproject.toml"
+    pyproject_file.write_text(
+        f'[tool.flit.metadata]\nmodule = "flit"\n{metadata}\n',
+        encoding="utf-8",
+    )
+    result, _ = flit.convert(project, pyproject_file, None)
+
+    assert result.get("authors") == expected_authors
+    assert result.get("maintainers") == expected_maintainers
+    assert "author-email" not in result
+    assert "maintainer-email" not in result
+
+
+@pytest.mark.parametrize(
     "source",
     [
         "__version__ = '1.0'\nprint 'not python 3'\n",  # invalid syntax

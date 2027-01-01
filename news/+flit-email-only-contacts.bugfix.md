@@ -1,0 +1,1 @@
+Do not leak `author-email` or `maintainer-email` as invalid metadata keys when importing a legacy flit project that provides an email without the corresponding name. Email-only contacts are now imported as authors or maintainers.
