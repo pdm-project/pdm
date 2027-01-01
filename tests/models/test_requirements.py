@@ -7,7 +7,9 @@ import pytest
 from pdm.models.requirements import (
     FileRequirement,
     RequirementError,
+    VcsRequirement,
     filter_requirements_with_extras,
+    parse_line,
     parse_requirement,
 )
 from tests import FIXTURES
@@ -166,6 +168,59 @@ def test_local_path_with_spaces_and_marker(editable):
 def test_local_path_does_not_ignore_trailing_text():
     with pytest.raises(RequirementError):
         parse_requirement("./local[test] trailing text")
+
+
+@pytest.mark.parametrize(
+    "line,editable,expected_name",
+    [
+        (
+            'git+https://github.com/org/mylib.git#egg=mylib; sys_platform == "linux"',
+            False,
+            "mylib",
+        ),
+        (
+            '-e git+https://github.com/org/mylib.git#egg=mylib ; python_version >= "3.10"',
+            True,
+            "mylib",
+        ),
+        (
+            'git+https://github.com/org/mylib.git#egg=mylib ; sys_platform == "linux"   ',
+            False,
+            "mylib",
+        ),
+    ],
+)
+def test_vcs_requirement_with_marker(line, editable, expected_name):
+    req = parse_line(line)
+
+    assert isinstance(req, VcsRequirement)
+    assert req.name == expected_name
+    assert req.editable is editable
+    assert req.marker is not None
+    roundtrip = parse_line(req.as_line())
+    assert roundtrip == req
+    assert str(roundtrip.marker) == str(req.marker)
+
+
+def test_vcs_requirement_allows_trailing_whitespace():
+    req = parse_line("git+https://github.com/org/mylib.git#egg=mylib   \t")
+
+    assert isinstance(req, VcsRequirement)
+    assert req.name == "mylib"
+    assert req.marker is None
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git+https://github.com/org/mylib.git trailing text",
+        "git+https://github.com/org/mylib.git;",
+        "git+https://github.com/org/mylib.git;   ",
+    ],
+)
+def test_vcs_requirement_rejects_trailing_text_or_empty_marker(line):
+    with pytest.raises(RequirementError):
+        parse_requirement(line)
 
 
 @pytest.mark.parametrize("line", ["requests >= 2.19.0", "https://github.com/pypa/pip/archive/1.3.1.zip"])

@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 
 VCS_SCHEMA = ("git", "hg", "svn", "bzr")
 _vcs_req_re = re.compile(
-    rf"(?P<url>(?P<vcs>{'|'.join(VCS_SCHEMA)})\+[^\s;]+)(?P<marker>[\t ]*;[^\n]+)?",
+    rf"(?P<url>(?P<vcs>{'|'.join(VCS_SCHEMA)})\+[^\s;]+)(?:[\t ]*;[\t ]*(?P<marker>[^\n]*\S))?[\t ]*",
     flags=re.IGNORECASE,
 )
 _file_req_re = re.compile(
@@ -560,7 +560,7 @@ def parse_line(line: str) -> Requirement:
 
 
 def parse_requirement(line: str, editable: bool = False) -> Requirement:
-    m = _vcs_req_re.match(line)
+    m = _vcs_req_re.fullmatch(line)
     r: Requirement
     if m is not None:
         r = VcsRequirement.create(**m.groupdict())
