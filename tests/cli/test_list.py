@@ -127,6 +127,76 @@ def test_list_dependency_graph_with_circular_and_unmatched_pattern(project, pdm,
     assert "foo" not in result.stdout
 
 
+@mock.patch("rich.console.ConsoleOptions.ascii_only", lambda: True)
+@pytest.mark.usefixtures("working_set")
+def test_list_dependency_graph_with_circular_top_level(project, pdm, repository):
+    # foo and bar only depend on each other, so there is no package without a parent
+    project.pyproject.settings["distribution"] = False
+    repository.add_candidate("foo", "0.1.0")
+    repository.add_candidate("bar", "0.1.0")
+    repository.add_candidate("baz", "0.1.0")
+    repository.add_dependencies("foo", "0.1.0", ["bar"])
+    repository.add_dependencies("bar", "0.1.0", ["foo"])
+    pdm(["add", "foo", "baz"], obj=project, strict=True)
+
+    result = pdm(["list", "--tree"], obj=project, strict=True)
+    assert result.stdout == (
+        "baz 0.1.0 [ required: >=0.1.0 ]\n"
+        "foo 0.1.0 [ required: >=0.1.0&&Any ]\n"
+        "`-- bar 0.1.0 [ required: Any ]\n"
+        "    `-- foo [circular] [ required: Any ]\n"
+    )
+    result = pdm(["list", "--tree", "--json"], obj=project, strict=True)
+    assert [package["package"] for package in json.loads(result.stdout)] == ["baz", "foo"]
+
+    result = pdm(["list", "--tree", "--reverse"], obj=project, strict=True)
+    assert result.stdout == (
+        "bar 0.1.0 \n`-- foo 0.1.0 [ requires: Any ]\n    `-- bar [circular] [ requires: Any ]\nbaz 0.1.0 \n"
+    )
+    result = pdm(["list", "--tree", "--reverse", "--json"], obj=project, strict=True)
+    assert [package["package"] for package in json.loads(result.stdout)] == ["bar", "baz"]
+
+    result = pdm(["list", "--tree", "unknown"], obj=project, strict=True)
+    assert result.stdout == ""
+
+
+@mock.patch("rich.console.ConsoleOptions.ascii_only", lambda: True)
+@pytest.mark.usefixtures("working_set")
+@pytest.mark.parametrize(
+    "marker, expected",
+    [
+        (
+            "python_version < '3.0'",
+            (
+                "foo 0.1.0 [ required: >=0.1.0&&Any ]\n"
+                "`-- bar 0.1.0 [ required: Any ]\n"
+                "    `-- foo [circular] [ required: Any ]\n"
+            ),
+        ),
+        (
+            "python_version >= '3.0'",
+            (
+                "bar 0.1.0 [ required: >=0.1.0&&Any ]\n"
+                "`-- foo 0.1.0 [ required: Any ]\n"
+                "    `-- bar [circular] [ required: Any ]\n"
+            ),
+        ),
+    ],
+)
+def test_list_dependency_graph_with_circular_top_level_and_marker(project, pdm, repository, marker, expected):
+    # a requirement for another environment is not a direct dependency in this one
+    project.pyproject.settings["distribution"] = False
+    repository.add_candidate("foo", "0.1.0")
+    repository.add_candidate("bar", "0.1.0")
+    repository.add_dependencies("foo", "0.1.0", ["bar"])
+    repository.add_dependencies("bar", "0.1.0", ["foo"])
+    pdm(["add", "foo"], obj=project, strict=True)
+    project.pyproject.metadata["dependencies"] = ["foo>=0.1.0", f"bar>=0.1.0; {marker}"]
+
+    result = pdm(["list", "--tree"], obj=project, strict=True)
+    assert result.stdout == expected
+
+
 def test_list_reverse_without_graph_flag(project, pdm):
     # results in PDMUsageError since --reverse needs --tree
     result = pdm(["list", "--reverse"], obj=project)

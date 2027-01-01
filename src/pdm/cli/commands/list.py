@@ -169,11 +169,14 @@ class Command(BaseCommand):
             packages = project.environment.get_working_set()
 
         selected_keys = {r.identify() for r in requirements}
+        env_spec = project.environment.spec
+        direct_keys = {r.identify() for r in requirements if not r.marker or r.marker.matches(env_spec)}
         dep_graph = build_dependency_graph(
             packages,
-            project.environment.spec,
+            env_spec,
             None if not (include or exclude) else selected_keys,
             include_sub=SUBDEP_GROUP_LABEL in selected_groups,
+            direct=direct_keys,
         )
 
         # Process as a graph or list.
