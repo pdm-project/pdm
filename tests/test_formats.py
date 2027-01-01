@@ -861,6 +861,26 @@ def test_convert_poetry_legacy_dev_dependencies_develop(project):
     ]
 
 
+def test_convert_poetry_merges_legacy_dev_dependencies_with_dev_group(project):
+    pyproject = project.root / "pyproject.toml"
+    pyproject.write_text(
+        '[tool.poetry]\nname = "demo"\nversion = "0.1.0"\n'
+        "[tool.poetry.dependencies]\n"
+        'python = ">=3.9"\n'
+        "[tool.poetry.dev-dependencies]\n"
+        'pytest = "^8.0"\n'
+        'python = "^3.10"\n'
+        "[tool.poetry.group.dev.dependencies]\n"
+        'ruff = "^0.6"\n'
+        'python = "^3.10"\n',
+        encoding="utf-8",
+    )
+    result, settings = poetry.convert(project, pyproject, ns())
+
+    assert result["requires-python"] == ">=3.9"
+    assert settings["dev-dependencies"]["dev"] == ["pytest<9.0,>=8.0", "ruff<0.7,>=0.6"]
+
+
 def test_convert_poetry_optional_dependency_in_multiple_extras(project):
     golden_file = FIXTURES / "pyproject.toml"
     with cd(FIXTURES):

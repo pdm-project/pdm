@@ -319,21 +319,26 @@ class PoetryMetaConverter(MetaConverter):
 
     @convert_from("dev-dependencies")
     def dev_dependencies(self, value: dict) -> None:
-        self.settings.setdefault("dev-dependencies", {})["dev"] = make_array(
-            [r for key, req in value.items() for r in _convert_req(key, req, allow_editable=True)], True
+        groups = self.settings.setdefault("dev-dependencies", {})
+        deps = groups.setdefault("dev", make_array([], True))
+        deps.extend(
+            r
+            for key, req in value.items()
+            if key.lower() != "python"
+            for r in _convert_req(key, req, allow_editable=True)
         )
         raise Unset()
 
     @convert_from("group")
     def group_dependencies(self, value: dict[str, dict[str, Any]]) -> None:
+        groups = self.settings.setdefault("dev-dependencies", {})
         for name, group in value.items():
-            self.settings.setdefault("dev-dependencies", {})[name] = make_array(
-                [
-                    r
-                    for key, req in group.get("dependencies", {}).items()
-                    for r in _convert_req(key, req, allow_editable=True)
-                ],
-                True,
+            deps = groups.setdefault(name, make_array([], True))
+            deps.extend(
+                r
+                for key, req in group.get("dependencies", {}).items()
+                if key.lower() != "python"
+                for r in _convert_req(key, req, allow_editable=True)
             )
         raise Unset()
 

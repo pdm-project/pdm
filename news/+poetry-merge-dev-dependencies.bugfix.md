@@ -1,0 +1,1 @@
+Merge legacy `dev-dependencies` into the `dev` group when importing a Poetry project that also declares `[tool.poetry.group.dev.dependencies]`, instead of replacing the legacy dependencies. Also ignore `python` entries in Poetry development dependency groups, matching Poetry.
