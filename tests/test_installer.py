@@ -479,6 +479,39 @@ def test_shared_file_keeps_all_claimants(project, tmp_path, capsys):
     assert destination.overwritten_files["shared/__init__.py"] == ["dist-alpha", "dist-beta"]
 
 
+def test_sequential_pth_overwrite_with_rename_pth(tmp_path):
+    """``rename_pth`` stages writes to ``<name>.pdmtmp``: a sequential overwrite
+    must still be reported although the final ``.pth`` does not exist yet."""
+    from pdm.installers.installers import _FileOwnership
+
+    ownership = _FileOwnership()
+    scheme_dict = {"purelib": str(tmp_path / "purelib"), "scripts": str(tmp_path / "bin")}
+    dest_a = InstallDestination(
+        scheme_dict=scheme_dict,
+        interpreter="python",
+        script_kind="posix",
+        dist_name="dist-alpha",
+        ownership=ownership,
+        rename_pth=True,
+    )
+    with io.BytesIO(b"a = 1\n") as stream:
+        dest_a.write_to_fs("purelib", "shared.pth", stream, False)
+    assert not dest_a.overwritten_files
+
+    dest_b = InstallDestination(
+        scheme_dict=scheme_dict,
+        interpreter="python",
+        script_kind="posix",
+        dist_name="dist-beta",
+        ownership=ownership,
+        rename_pth=True,
+    )
+    with io.BytesIO(b"b = 2\n") as stream:
+        dest_b.write_to_fs("purelib", "shared.pth", stream, False)
+    assert dest_b.overwritten_files["shared.pth"] == ["dist-alpha"]
+    assert not dest_a.overwritten_files
+
+
 def test_unfinished_install_is_reported_as_previous_owner(tmp_path):
     """A parallel install may overwrite a file before the first one writes RECORD."""
     from pdm.installers.installers import _FileOwnership

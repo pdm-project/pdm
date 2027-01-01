@@ -276,15 +276,24 @@ class InstallDestination(SchemeDictionaryDestination):
             # Claim the path before writing it, so a concurrent install that
             # overwrites it sees us even before our RECORD file exists.
             self._ownership.claim(_path_key(self.scheme_dict[scheme], path), self.dist_name)
-        if target_path.exists():
-            previous_owners = self._previous_owners(scheme, path, target_path)
-            if previous_owners:
-                self.overwritten_files[path] = previous_owners
-            target_path.unlink()
+        staged_pth = self.rename_pth and target_path.name.endswith(".pth") and "/" not in path
+        # A staged .pth write lands in `<name>.pdmtmp` while the final file may
+        # not exist yet, so the overwrite probe must check the staged target too.
+        candidates = [target_path]
+        if staged_pth:
+            candidates.append(target_path.with_name(target_path.name + ".pdmtmp"))
+        owners: set[str] = set()
+        for existing in candidates:
+            if not existing.exists():
+                continue
+            owners.update(self._previous_owners(scheme, path, existing))
+            existing.unlink()
+        if owners:
+            self.overwritten_files[path] = sorted(owners)
 
         target_path.parent.mkdir(parents=True, exist_ok=True)
 
-        if self.rename_pth and target_path.name.endswith(".pth") and "/" not in path:
+        if staged_pth:
             # Postpone the creation of pth files since it may cause race condition
             # when multiple packages are installed at the same time.
             target_path = target_path.with_name(target_path.name + ".pdmtmp")
