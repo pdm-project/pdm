@@ -29,6 +29,17 @@ from pdm.models.specifiers import PySpecSet
             'python_version > "3.7" or os_name == "nt"',
             "",
         ),
+        (
+            "python_version >= '3.8' and (os_name == 'nt' or platform_machine == 'arm64')",
+            'os_name == "nt" or platform_machine == "arm64"',
+            ">=3.8",
+        ),
+        # can't be split, but the Python range is still known
+        (
+            "python_version >= '3.8' and os_name == 'nt' or python_version >= '3.9'",
+            'python_version >= "3.8" and os_name == "nt" or python_version >= "3.9"',
+            ">=3.8",
+        ),
     ],
 )
 def test_split_pyspec(original, marker, py_spec):
@@ -55,7 +66,28 @@ def test_split_pyspec_empty_marker():
         ("python_version >= '3.7' and os_name == 'nt'", EnvSpec.from_spec(">=3.10"), True),
         ("python_version < '3.7' and os_name == 'nt'", EnvSpec.from_spec(">=3.10"), False),
         ("python_version <= '3.10'", EnvSpec.from_spec("==3.10.4"), True),
-        ("python_version < '3.7' or os_name == 'nt'", EnvSpec.from_spec(">=3.10"), False),
+        ("python_version < '3.7' or os_name == 'nt'", EnvSpec.from_spec(">=3.10"), True),
+        ("python_version < '3.7' or os_name == 'nt'", EnvSpec.from_spec(">=3.10", "linux"), False),
+        (
+            "python_version >= '3.8' and os_name == 'nt' or python_version >= '3.9'",
+            EnvSpec.from_spec("==3.10.4", "linux"),
+            True,
+        ),
+        (
+            "python_version >= '3.8' and os_name == 'nt' or python_version >= '3.9'",
+            EnvSpec.from_spec("==3.8.1", "linux"),
+            False,
+        ),
+        (
+            "(python_version < '3.9' or os_name == 'nt') and platform_machine == 'arm64'",
+            EnvSpec.from_spec(">=3.10"),
+            True,
+        ),
+        (
+            "python_version < '3.9' and os_name == 'nt' or python_version >= '3.10' and os_name == 'posix'",
+            EnvSpec.from_spec("==3.10.4", "windows"),
+            False,
+        ),
         ("python_version >= '3.7' and os_name == 'nt'", EnvSpec.from_spec(">=3.10", "linux"), False),
         ("python_version >= '3.7' or os_name == 'nt'", EnvSpec.from_spec(">=3.10", "linux"), True),
         ("python_version >= '3.7' and implementation_name == 'pypy'", EnvSpec.from_spec(">=3.10"), True),

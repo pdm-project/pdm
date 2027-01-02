@@ -245,6 +245,19 @@ def test_merge_result_keeps_packages_in_targets_sharing_the_platform(mocker):
     assert musllinux_only.req.marker.matches(musllinux)
 
 
+def test_merge_result_keeps_python_conditions_joined_with_or(mocker):
+    repository = make_repository(mocker)
+    linux = EnvSpec.from_spec(requires_python=">=3.9", platform="linux")
+    macos = EnvSpec.from_spec(requires_python=">=3.9", platform="macos")
+    marker = 'python_version >= "3.6" and sys_platform == "linux" or python_version >= "3.7"'
+
+    repository.merge_result(linux, [Package(make_candidate(f"demo; {marker}"))])
+    repository.merge_result(macos, [Package(make_candidate('demo; python_version >= "3.7"'))])
+
+    (package,) = repository.packages.values()
+    assert package.candidate.req.marker is None or package.candidate.req.marker.matches(macos)
+
+
 def test_get_hashes_returns_candidate_hashes(mocker):
     repository = make_repository(mocker)
     candidate = make_candidate()
